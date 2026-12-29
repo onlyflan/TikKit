@@ -5,6 +5,7 @@ struct AudioPreviewCard: View {
     let audio: ExportedAudioResult
     let author: String
     let onShare: () -> Void
+    var onTrim: (() -> Void)? = nil
 
     @State private var player: AVPlayer?
     @State private var isPlaying = false
@@ -60,6 +61,19 @@ struct AudioPreviewCard: View {
                     .padding(.vertical, 10)
             }
             .buttonStyle(.borderedProminent)
+
+            if let onTrim {
+                Button {
+                    stopPlayback()
+                    onTrim()
+                } label: {
+                    Label("Cắt đoạn / Làm nhạc chuông", systemImage: "scissors")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(.bordered)
+            }
 
             Text("Bấm nút trên → chọn \"Lưu vào Tệp\" để lưu nhạc về iPhone hoặc gửi qua Messenger, Zalo, AirDrop, GarageBand.")
                 .font(.caption2)

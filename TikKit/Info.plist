@@ -60,6 +60,8 @@
     <string>TikKit cần truy cập Thư viện ảnh để bạn chọn video tạo GIF và Sticker.</string>
     <key>NSPhotoLibraryAddUsageDescription</key>
     <string>TikKit cần quyền lưu ảnh GIF, Sticker trong suốt và video vào Thư viện ảnh của bạn.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>TikKit cần quyền nhận diện giọng nói để tách lời thoại trong video TikTok thành văn bản ngay trên máy.</string>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsArbitraryLoads</key>

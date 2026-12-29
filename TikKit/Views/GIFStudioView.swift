@@ -8,11 +8,15 @@ struct GIFStudioView: View {
     let onToast: (String) -> Void
     let onError: (String) -> Void
 
+    @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var vaultStore: VaultStore
+
     @State private var player: AVPlayer?
     @State private var config = GIFExportConfig()
     @State private var isExporting = false
     @State private var exportProgress: Double = 0
     @State private var exportedGIF: GIFExportResult?
+    @State private var savedToVault = false
     @State private var shareItems: [Any] = []
     @State private var showingShareSheet = false
 
@@ -65,7 +69,8 @@ struct GIFStudioView: View {
                         Slider(value: Binding(
                             get: { config.endTime },
                             set: { newValue in
-                                let maxEnd = min(safeDuration, config.startTime + 12.0)
+                                let maxLen = config.removeBackground ? 4.0 : 12.0
+                                let maxEnd = min(safeDuration, config.startTime + maxLen)
                                 config.endTime = max(config.startTime + 0.3, min(newValue, maxEnd))
                                 seekPlayer(to: config.endTime)
                             }
@@ -78,7 +83,7 @@ struct GIFStudioView: View {
                     Text("Nhanh:")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    ForEach([2.0, 3.0, 5.0, 8.0], id: \.self) { len in
+                    ForEach(config.removeBackground ? [1.0, 2.0, 3.0, 4.0] : [2.0, 3.0, 5.0, 8.0], id: \.self) { len in
                         Button("+\(Int(len))s") {
                             config.endTime = min(safeDuration, config.startTime + len)
                             previewSelectedRange()
@@ -106,6 +111,61 @@ struct GIFStudioView: View {
                 Label("Tuỳ chỉnh GIF", systemImage: "slider.horizontal.3")
                     .font(.headline)
 
+                Toggle("Tách nền AI từng frame (Sticker động)", isOn: $config.removeBackground)
+                    .font(.subheadline.weight(.semibold))
+                    .onChange(of: config.removeBackground) { _, enabled in
+                        if enabled {
+                            if config.endTime - config.startTime > 4.0 {
+                                config.endTime = min(safeDuration, config.startTime + 3.0)
+                            }
+                            if config.fps > 15 { config.fps = 12 }
+                            if config.maxDimension > 480 { config.maxDimension = 480 }
+                        }
+                    }
+
+                if config.removeBackground {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("Viền sticker: \(Int(config.cutoutBorderWidth))px")
+                                .font(.caption)
+                                .frame(width: 112, alignment: .leading)
+                            Slider(value: $config.cutoutBorderWidth, in: 0...16, step: 1)
+                        }
+
+                        if config.cutoutBorderWidth > 0 {
+                            HStack(spacing: 10) {
+                                Text("Màu viền")
+                                    .font(.caption)
+                                Spacer()
+                                ForEach(StickerBorderColor.allCases) { colorOption in
+                                    Button {
+                                        config.cutoutBorderColor = colorOption
+                                    } label: {
+                                        Circle()
+                                            .fill(Color(uiColor: colorOption.uiColor))
+                                            .frame(width: 24, height: 24)
+                                            .overlay(
+                                                Circle()
+                                                    .stroke(
+                                                        config.cutoutBorderColor == colorOption ? Color.accentColor : Color.gray.opacity(0.5),
+                                                        lineWidth: config.cutoutBorderColor == colorOption ? 3 : 1
+                                                    )
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel(colorOption.rawValue)
+                                }
+                            }
+                        }
+
+                        Text("Tối ưu nhất với đoạn 1–3 giây, 10–12 FPS (tối đa 48 frames để AI tách nền mượt trên iPhone).")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(10)
+                    .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+
                 HStack {
                     Text("FPS")
                         .font(.subheadline)
@@ -114,7 +174,9 @@ struct GIFStudioView: View {
                         Text("10").tag(10)
                         Text("12").tag(12)
                         Text("15").tag(15)
-                        Text("20").tag(20)
+                        if !config.removeBackground {
+                            Text("20").tag(20)
+                        }
                     }
                     .pickerStyle(.segmented)
                     .frame(maxWidth: 220)
@@ -127,7 +189,9 @@ struct GIFStudioView: View {
                     Picker("Size", selection: $config.maxDimension) {
                         Text("Nhẹ 320p").tag(CGFloat(320))
                         Text("Vừa 480p").tag(CGFloat(480))
-                        Text("Nét 640p").tag(CGFloat(640))
+                        if !config.removeBackground {
+                            Text("Nét 640p").tag(CGFloat(640))
+                        }
                     }
                     .pickerStyle(.segmented)
                     .frame(maxWidth: 240)
@@ -172,10 +236,12 @@ struct GIFStudioView: View {
                     if isExporting {
                         ProgressView()
                             .tint(.white)
-                        Text("Đang tạo GIF... \(Int(exportProgress * 100))%")
+                        Text(config.removeBackground
+                             ? "AI đang tách nền GIF... \(Int(exportProgress * 100))%"
+                             : "Đang tạo GIF... \(Int(exportProgress * 100))%")
                     } else {
-                        Image(systemName: "sparkles.rectangle.stack.fill")
-                        Text("Tạo GIF ngay")
+                        Image(systemName: config.removeBackground ? "wand.and.stars" : "sparkles.rectangle.stack.fill")
+                        Text(config.removeBackground ? "Tạo Sticker GIF không nền" : "Tạo GIF ngay")
                     }
                 }
                 .font(.headline)
@@ -194,20 +260,30 @@ struct GIFStudioView: View {
             if let exportedGIF {
                 VStack(spacing: 12) {
                     HStack {
-                        Label("GIF đã sẵn sàng", systemImage: "checkmark.circle.fill")
-                            .font(.headline)
-                            .foregroundStyle(.green)
+                        Label(
+                            exportedGIF.hasTransparency ? "Sticker động không nền sẵn sàng" : "GIF đã sẵn sàng",
+                            systemImage: "checkmark.circle.fill"
+                        )
+                        .font(.headline)
+                        .foregroundStyle(.green)
                         Spacer()
-                        Text("\(MediaExportHelper.formatByteCount(exportedGIF.fileSizeBytes)) • \(exportedGIF.frameCount) frames")
+                        Text("\(MediaExportHelper.formatByteCount(exportedGIF.fileSizeBytes)) • \(exportedGIF.frameCount)f")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
 
-                    AnimatedGIFView(gifData: exportedGIF.data)
-                        .frame(height: 220)
-                        .frame(maxWidth: .infinity)
-                        .background(Color.black.opacity(0.25))
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    ZStack {
+                        if exportedGIF.hasTransparency {
+                            CheckerboardBackground(squareSize: 12)
+                        } else {
+                            Color.black.opacity(0.25)
+                        }
+                        AnimatedGIFView(gifData: exportedGIF.data)
+                            .padding(exportedGIF.hasTransparency ? 8 : 0)
+                    }
+                    .frame(height: 220)
+                    .frame(maxWidth: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                     Button {
                         MediaExportHelper.copyGIFToPasteboard(exportedGIF.data)
@@ -247,6 +323,24 @@ struct GIFStudioView: View {
                         }
                         .buttonStyle(.bordered)
                     }
+
+                    if savedToVault {
+                        Label("Đã lưu trong Kho Meme", systemImage: "tray.full.fill")
+                            .font(.caption.bold())
+                            .foregroundStyle(.green)
+                    } else {
+                        Button {
+                            if saveGIFToVault(exportedGIF) {
+                                onToast("Đã lưu GIF vào Kho Meme!")
+                            }
+                        } label: {
+                            Label("Lưu vào Kho Meme", systemImage: "tray.and.arrow.down.fill")
+                                .font(.caption.bold())
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                        }
+                        .buttonStyle(.bordered)
+                    }
                 }
                 .padding(14)
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -257,6 +351,7 @@ struct GIFStudioView: View {
         }
         .onChange(of: videoURL) { _, _ in
             exportedGIF = nil
+            savedToVault = false
             setupPlayer()
         }
         .onDisappear {
@@ -290,6 +385,7 @@ struct GIFStudioView: View {
         player?.pause()
         isExporting = true
         exportProgress = 0
+        savedToVault = false
         defer { isExporting = false }
 
         do {
@@ -299,9 +395,34 @@ struct GIFStudioView: View {
                 }
             }
             exportedGIF = result
+            if appState.autoSaveToVault {
+                savedToVault = saveGIFToVault(result)
+            }
             onToast("Tạo xong GIF (\(MediaExportHelper.formatByteCount(result.fileSizeBytes)))!")
         } catch {
             onError(error.localizedDescription)
         }
+    }
+
+    @discardableResult
+    private func saveGIFToVault(_ result: GIFExportResult) -> Bool {
+        let title = config.captionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? (appState.videoTitle.isEmpty ? "GIF TikKit" : appState.videoTitle)
+            : config.captionText
+        let subtitle = result.hasTransparency
+            ? "Sticker động • \(result.frameCount)f"
+            : "GIF • \(result.frameCount)f"
+        let item = vaultStore.saveFile(
+            from: result.fileURL,
+            kind: .gif,
+            title: title,
+            subtitle: subtitle,
+            preferredExtension: "gif"
+        )
+        if item != nil {
+            savedToVault = true
+            return true
+        }
+        return false
     }
 }

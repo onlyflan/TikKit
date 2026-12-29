@@ -11,6 +11,9 @@ struct GIFExportConfig: Equatable {
     var maxDimension: CGFloat = 480
     var speed: Double = 1.0
     var boomerang: Bool = false
+    var removeBackground: Bool = false
+    var cutoutBorderWidth: CGFloat = 6
+    var cutoutBorderColor: StickerBorderColor = .white
     var captionText: String = ""
     var captionAtTop: Bool = false
 }
@@ -20,12 +23,14 @@ struct GIFExportResult {
     let data: Data
     let frameCount: Int
     let fileSizeBytes: Int
+    let hasTransparency: Bool
 }
 
 enum GIFExportError: LocalizedError {
     case invalidRange
     case destinationCreationFailed
     case noFramesExtracted
+    case cutoutSubjectNotFound
     case finalizationFailed
 
     var errorDescription: String? {
@@ -36,6 +41,8 @@ enum GIFExportError: LocalizedError {
             return "Không thể khởi tạo file GIF."
         case .noFramesExtracted:
             return "Không thể trích xuất khung hình từ video."
+        case .cutoutSubjectNotFound:
+            return "AI không nhận diện được chủ thể rõ ràng trong đoạn video này để tách nền."
         case .finalizationFailed:
             return "Đóng gói file GIF thất bại."
         }
@@ -53,17 +60,22 @@ enum GIFExporter {
             throw GIFExportError.invalidRange
         }
 
+        let effectiveDimension = config.removeBackground
+            ? min(config.maxDimension, 480)
+            : config.maxDimension
+
         let asset = AVURLAsset(url: videoURL)
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         generator.requestedTimeToleranceBefore = CMTime(seconds: 0.025, preferredTimescale: 600)
         generator.requestedTimeToleranceAfter = CMTime(seconds: 0.025, preferredTimescale: 600)
-        generator.maximumSize = CGSize(width: config.maxDimension, height: config.maxDimension)
+        generator.maximumSize = CGSize(width: effectiveDimension, height: effectiveDimension)
 
-        let effectiveFPS = max(5, min(24, config.fps))
-        let clampedDuration = min(clipDuration, 12.0)
+        let effectiveFPS = max(5, min(config.removeBackground ? 15 : 24, config.fps))
+        let maxDuration = config.removeBackground ? 4.0 : 12.0
+        let clampedDuration = min(clipDuration, maxDuration)
         let rawFrameCount = max(2, Int((clampedDuration / config.speed) * Double(effectiveFPS)))
-        let maxAllowedFrames = 140
+        let maxAllowedFrames = config.removeBackground ? 48 : 140
         let frameCount = min(rawFrameCount, maxAllowedFrames)
 
         var sampleTimes: [CMTime] = []
@@ -80,20 +92,38 @@ enum GIFExporter {
         let trimmedCaption = config.captionText.trimmingCharacters(in: .whitespacesAndNewlines)
 
         for (idx, time) in sampleTimes.enumerated() {
-            if let cgImage = try? await generator.image(at: time).image {
-                if !trimmedCaption.isEmpty,
-                   let annotated = renderCaption(trimmedCaption, atTop: config.captionAtTop, onto: cgImage) {
-                    extractedFrames.append(annotated)
+            if let rawCG = try? await generator.image(at: time).image {
+                let processedCG: CGImage?
+                if config.removeBackground {
+                    processedCG = try? AIStickerProcessor.cutoutFrameForGIF(
+                        rawCG,
+                        borderWidth: config.cutoutBorderWidth,
+                        borderColor: config.cutoutBorderColor
+                    )
                 } else {
-                    extractedFrames.append(cgImage)
+                    processedCG = rawCG
+                }
+
+                if let frameCG = processedCG {
+                    if !trimmedCaption.isEmpty,
+                       let annotated = renderCaption(
+                        trimmedCaption,
+                        atTop: config.captionAtTop,
+                        preserveAlpha: config.removeBackground,
+                        onto: frameCG
+                       ) {
+                        extractedFrames.append(annotated)
+                    } else {
+                        extractedFrames.append(frameCG)
+                    }
                 }
             }
-            let extractProgress = Double(idx + 1) / Double(sampleTimes.count) * 0.75
+            let extractProgress = Double(idx + 1) / Double(sampleTimes.count) * 0.78
             onProgress(extractProgress)
         }
 
         guard !extractedFrames.isEmpty else {
-            throw GIFExportError.noFramesExtracted
+            throw config.removeBackground ? GIFExportError.cutoutSubjectNotFound : GIFExportError.noFramesExtracted
         }
 
         var finalFrames = extractedFrames
@@ -134,7 +164,7 @@ enum GIFExporter {
 
         for (idx, frame) in finalFrames.enumerated() {
             CGImageDestinationAddImage(destination, frame, frameProperties as CFDictionary)
-            let encodeProgress = 0.75 + (Double(idx + 1) / Double(finalFrames.count) * 0.25)
+            let encodeProgress = 0.78 + (Double(idx + 1) / Double(finalFrames.count) * 0.22)
             onProgress(encodeProgress)
         }
 
@@ -147,15 +177,21 @@ enum GIFExporter {
             fileURL: outputURL,
             data: data,
             frameCount: finalFrames.count,
-            fileSizeBytes: data.count
+            fileSizeBytes: data.count,
+            hasTransparency: config.removeBackground
         )
     }
 
-    private static func renderCaption(_ text: String, atTop: Bool, onto cgImage: CGImage) -> CGImage? {
+    private static func renderCaption(
+        _ text: String,
+        atTop: Bool,
+        preserveAlpha: Bool,
+        onto cgImage: CGImage
+    ) -> CGImage? {
         let size = CGSize(width: cgImage.width, height: cgImage.height)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1.0
-        format.opaque = true
+        format.opaque = !preserveAlpha
 
         let renderer = UIGraphicsImageRenderer(size: size, format: format)
         let uiImage = renderer.image { _ in

@@ -1,4 +1,4 @@
-# TikKit — Tool TikTok cá nhân cho iOS (Link sạch, GIF & AI Sticker)
+# TikKit — Tool TikTok cá nhân cho iOS (Link sạch, GIF, Sticker AI & Kho Meme)
 
 Ứng dụng iOS native (SwiftUI, iOS 17+) dùng cá nhân — tích hợp **Share Extension** chạy trực tiếp từ nút *Chia sẻ* trong app TikTok, tự động đóng gói file `.ipa` qua **GitHub Actions (macOS)** và hỗ trợ **tự cập nhật 1 chạm ngay trong SideStore / AltStore** mà không cần máy Mac hay cắm lại máy tính.
 
@@ -22,27 +22,31 @@ Chỉ cần thêm nguồn (Source) **1 lần duy nhất**, sau này mỗi khi c�
 3. Chọn **TikKit** → bấm **FREE / Install** → **nhớ chọn "Keep App Extensions"** để hiện nút **TikKit** trong menu *Chia sẻ* của app TikTok!
 4. Vào **Cài đặt iPhone → Cài đặt chung → Quản lý VPN & Thiết bị** → Tin cậy tài khoản Apple ID của bạn.
 
-> Từ lần build sau trở đi: khi có bản mới, bạn chỉ cần bật VPN của SideStore (StosVPN/WireGuard) → mở **SideStore → My Apps** → bấm **Update** là lên bản mới ngay trên iPhone, không cần cắm máy tính!
-
 ---
 
-## Tính năng chính
+## Tính năng chính (v1.2.0 — 5 Tab)
 
-1. **Share Extension ngay trong app TikTok**
-   - Đang xem TikTok → bấm **Chia sẻ → Thêm (...) → TikKit**.
-   - Tự phân giải link rút gọn (`vt.tiktok.com`, `vm.tiktok.com`, `/t/...`) và **xoá toàn bộ tham số tracking / thông tin người share**.
-   - 1 chạm **Copy Link Sạch** quay lại ngay, hoặc **Mở TikKit** để tải video tạo GIF/Sticker.
-2. **Tạo GIF động từ video (Link TikTok hoặc Thư viện ảnh)**
-   - Cắt đoạn (0.3s – 12s), chọn nhanh `+2s / +3s / +5s / +8s`.
-   - Tuỳ chỉnh FPS (10/12/15/20), độ nét (320p/480p/640p), tốc độ (0.5x–2x), hiệu ứng **Boomerang**, thêm **chữ meme**.
-   - 1 chạm **Copy GIF → dán thẳng vào Messenger / Zalo / Telegram / iMessage** hoặc lưu GIF động giữ nguyên chuyển động vào Ảnh.
-3. **Tạo Sticker từ 1 frame bất kỳ với AI tách nền On-Device**
-   - Trình chọn frame chính xác từng khung hình (`-1 frame / +1 frame`).
-   - Tách nền **100% trên iPhone** bằng Apple `Vision` (`VNGenerateForegroundInstanceMaskRequest`, iOS 17+) — không tốn server, không gửi ảnh ra ngoài.
-   - Tuỳ chỉnh **viền trắng/màu kiểu sticker**, đổ bóng, thêm chữ meme, xuất chuẩn **512×512 PNG trong suốt**.
-   - 1 chạm **Copy Sticker PNG** dán thẳng vào Messenger/Zalo/Telegram, hoặc lưu vào Ảnh để nhấn giữ thêm vào **bàn phím Sticker iOS / iMessage**.
-4. **Tối ưu cho tài khoản Apple miễn phí (2 App IDs)**
-   - Chỉ gồm đúng 2 target (`TikKit` + `TikKitShare`), vừa gọn giới hạn **3 App IDs** khi sideload bằng tài khoản Apple thường.
+1. **Link & Tải (Tab 1)**
+   - **Smart Clipboard:** Mở app sau khi copy link TikTok sẽ tự hiện banner 1 chạm xử lý (không hiện cảnh báo quyền dán phiền phức).
+   - **Share Extension trong TikTok:** Tự phân giải link rút gọn (`vt.tiktok.com`, `vm.tiktok.com`, `/t/...`) và xoá sạch mã tracking / thông tin người share.
+   - **Hỗ trợ TikTok Slide ảnh (`/photo/`):** Xem lưới ảnh gốc không watermark, lưu hàng loạt tất cả ảnh về Photos, tải nhạc MP3 nền hoặc gửi thẳng từng ảnh vào **Sticker AI**.
+   - **Tải MP4 & MP3:** Tải thẳng MP3 gốc từ TikTok hoặc tự trích `.m4a` offline từ video trong máy.
+   - **Cắt đoạn MP3 / Làm nhạc chuông:** Chọn đoạn `15s`, `30s (Nhạc chuông)` hoặc tuỳ ý, nghe thử và xuất `.m4a` gửi sang **GarageBand** đặt nhạc chuông iPhone.
+   - **Tách lời thoại AI (Speech-to-Text):** Chuyển tiếng nói trong video (Tiếng Việt / English) thành văn bản ngay trong app để copy/chia sẻ.
+2. **Tạo GIF & Sticker động không nền (Tab 2)**
+   - Cắt đoạn, tuỳ chỉnh FPS, độ nét, tốc độ, **Boomerang**, thêm **chữ meme**.
+   - **Animated Cutout GIF:** Bật tách nền AI từng frame (Apple `Vision`) kèm viền sticker màu để tạo **GIF nhân vật động không nền** gửi thẳng Messenger / Zalo / Telegram / iMessage.
+3. **Sticker AI & Chụp ảnh HD (Tab 3)**
+   - Hỗ trợ chọn frame chính xác từng khung hình (`-1 frame / +1 frame`) từ video **hoặc** chọn thẳng ảnh từ Thư viện / TikTok Slide.
+   - Tách nền **100% trên iPhone** bằng Apple `Vision` (`VNGenerateForegroundInstanceMaskRequest`, iOS 17+), tuỳ chỉnh viền, đổ bóng, chữ meme, xuất chuẩn **512×512 PNG trong suốt**.
+   - **Chụp ảnh gốc HD:** Lưu nguyên khung hình độ phân giải gốc (không nén) về Photos.
+4. **Kho Meme (Tab 4)**
+   - Lưu trữ bền vững toàn bộ **GIF, Sticker, Ảnh HD và Âm thanh** đã tạo ngay trên iPhone, kèm bộ lọc theo loại & tìm kiếm.
+   - 1 chạm **Copy lại** để dán gửi Messenger mọi lúc, xem GIF động toàn màn hình, nghe lại nhạc hoặc đưa ảnh HD sang tách nền Sticker AI.
+5. **Lịch sử & Cài đặt (Tab 5)**
+   - Quản lý các link sạch đã lọc (vuốt để xoá), bật/tắt Smart Clipboard, tự lưu Kho Meme, nhận diện giọng nói offline và tuỳ chọn API Cobalt tự host.
+
+> **Tối ưu cho tài khoản Apple miễn phí:** Giữ đúng **2 App IDs** (`TikKit` + `TikKitShare`), vừa gọn giới hạn **3 App IDs** khi sideload bằng SideStore / AltStore.
 
 ---
 

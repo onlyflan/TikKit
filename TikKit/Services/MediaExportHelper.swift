@@ -29,6 +29,20 @@ enum MediaExportHelper {
         UIPasteboard.general.setData(pngData, forPasteboardType: UTType.png.identifier)
     }
 
+    /// Copies a standard image (e.g. HD frame capture) to clipboard.
+    static func copyImageToPasteboard(_ image: UIImage) {
+        UIPasteboard.general.image = image
+    }
+
+    /// Writes image data to a temporary file and saves it to Photos.
+    static func saveImageDataToPhotos(_ data: Data, fileExtension: String = "jpg") async throws {
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tikkit_img_\(UUID().uuidString).\(fileExtension)")
+        try data.write(to: tempURL, options: .atomic)
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        try await saveFileToPhotos(tempURL, isVideo: false)
+    }
+
     /// Saves a GIF, transparent PNG, or MP4 file to Photos while preserving animation and transparency.
     static func saveFileToPhotos(_ fileURL: URL, isVideo: Bool = false) async throws {
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)

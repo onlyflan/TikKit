@@ -4,9 +4,12 @@ import UIKit
 
 struct ContentView: View {
     @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var vaultStore: VaultStore
 
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var showingPhotoPicker = false
+    @State private var selectedStickerImageItem: PhotosPickerItem?
+    @State private var showingStickerImagePicker = false
     @State private var showingSettings = false
 
     var body: some View {
@@ -30,12 +33,21 @@ struct ContentView: View {
                 .tag(AppTab.gif)
 
                 StickerTabView(
-                    onPickPhoto: { showingPhotoPicker = true }
+                    onPickVideo: { showingPhotoPicker = true },
+                    onPickImage: { showingStickerImagePicker = true }
                 )
                 .tabItem {
                     Label("Sticker AI", systemImage: "person.and.background.dotted")
                 }
                 .tag(AppTab.sticker)
+
+                VaultTabView(
+                    onOpenSettings: { showingSettings = true }
+                )
+                .tabItem {
+                    Label("Kho Meme", systemImage: "tray.full.fill")
+                }
+                .tag(AppTab.vault)
 
                 HistoryTabView(
                     onOpenSettings: { showingSettings = true }
@@ -64,6 +76,11 @@ struct ContentView: View {
             selection: $selectedPhotoItem,
             matching: .videos
         )
+        .photosPicker(
+            isPresented: $showingStickerImagePicker,
+            selection: $selectedStickerImageItem,
+            matching: .images
+        )
         .onChange(of: appState.shouldOpenPhotoPicker) { _, shouldOpen in
             if shouldOpen {
                 showingPhotoPicker = true
@@ -74,9 +91,14 @@ struct ContentView: View {
             guard let newItem else { return }
             Task { await handlePickedPhotoItem(newItem) }
         }
+        .onChange(of: selectedStickerImageItem) { _, newItem in
+            guard let newItem else { return }
+            Task { await handlePickedStickerImageItem(newItem) }
+        }
         .sheet(isPresented: $showingSettings) {
             SettingsSheetView()
                 .environmentObject(appState)
+                .environmentObject(vaultStore)
         }
     }
 
@@ -100,22 +122,45 @@ struct ContentView: View {
             appState.errorMessage = "Lỗi chọn video: \(error.localizedDescription)"
         }
     }
+
+    private func handlePickedStickerImageItem(_ item: PhotosPickerItem) async {
+        defer { selectedStickerImageItem = nil }
+        do {
+            if let data = try await item.loadTransferable(type: Data.self),
+               let image = UIImage(data: data) {
+                appState.setDirectStickerImage(image, label: "Ảnh từ Thư viện")
+                appState.showToast("Đã nạp ảnh vào Sticker AI!")
+            } else {
+                appState.errorMessage = "Không thể đọc ảnh đã chọn."
+            }
+        } catch {
+            appState.errorMessage = "Lỗi chọn ảnh: \(error.localizedDescription)"
+        }
+    }
 }
 
-// MARK: - Tab 1: Link & Tải (MP4 / MP3 / Link Sạch)
+// MARK: - Tab 1: Link & Tải (MP4 / MP3 / Slide ảnh / AI Tools)
 
 private struct HomeImportTabView: View {
     @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var vaultStore: VaultStore
     let onPickPhoto: () -> Void
     let onOpenSettings: () -> Void
 
     @State private var shareItems: [Any] = []
     @State private var showingShareSheet = false
+    @State private var showingAudioTrimmer = false
+    @State private var trimmerSourceURL: URL?
+    @State private var showingTranscriptSheet = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
+                    if appState.detectedClipboardURLBanner {
+                        smartClipboardBanner
+                    }
+
                     inputCard
 
                     if let error = appState.errorMessage {
@@ -126,7 +171,9 @@ private struct HomeImportTabView: View {
                         cleanLinkCard(clean)
                     }
 
-                    if appState.videoURL != nil {
+                    if !appState.slideImageURLs.isEmpty {
+                        SlideGalleryCard()
+                    } else if appState.videoURL != nil {
                         mediaReadyCard
                     } else {
                         quickGuideCard
@@ -139,6 +186,10 @@ private struct HomeImportTabView: View {
                             onShare: {
                                 shareItems = [audio.fileURL]
                                 showingShareSheet = true
+                            },
+                            onTrim: {
+                                trimmerSourceURL = audio.fileURL
+                                showingAudioTrimmer = true
                             }
                         )
                     }
@@ -162,7 +213,75 @@ private struct HomeImportTabView: View {
             .sheet(isPresented: $showingShareSheet) {
                 ShareSheetPresenter(items: shareItems)
             }
+            .sheet(isPresented: $showingAudioTrimmer) {
+                if let url = trimmerSourceURL ?? appState.exportedAudio?.fileURL ?? appState.videoURL {
+                    AudioTrimmerSheet(
+                        sourceURL: url,
+                        title: appState.musicTitle.isEmpty ? appState.videoTitle : appState.musicTitle,
+                        author: appState.musicAuthor.isEmpty ? appState.videoAuthor : appState.musicAuthor,
+                        autoSaveToVault: appState.autoSaveToVault,
+                        onToast: { appState.showToast($0) }
+                    )
+                    .environmentObject(vaultStore)
+                }
+            }
+            .sheet(isPresented: $showingTranscriptSheet) {
+                if let url = appState.videoURL ?? appState.exportedAudio?.fileURL {
+                    TranscriptSheet(
+                        mediaURL: url,
+                        title: appState.videoTitle,
+                        preferOnDevice: appState.preferOnDeviceSpeech,
+                        onToast: { appState.showToast($0) }
+                    )
+                }
+            }
         }
+    }
+
+    private var smartClipboardBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "link.circle.fill")
+                .font(.title2)
+                .foregroundStyle(.white)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Phát hiện link vừa copy!")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.white)
+                Text("Chạm để dán & xử lý ngay lập tức")
+                    .font(.caption2)
+                    .foregroundStyle(.white.opacity(0.9))
+            }
+
+            Spacer()
+
+            Button("Xử lý") {
+                appState.pasteFromClipboardAndProcess()
+            }
+            .font(.caption.bold())
+            .buttonStyle(.borderedProminent)
+            .tint(.white)
+            .foregroundStyle(Color.accentColor)
+            .controlSize(.small)
+
+            Button {
+                appState.dismissClipboardBanner()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption.bold())
+                    .foregroundStyle(.white.opacity(0.9))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(12)
+        .background(
+            LinearGradient(
+                colors: [Color.accentColor, Color.accentColor.opacity(0.78)],
+                startPoint: .leading,
+                endPoint: .trailing
+            ),
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        )
     }
 
     private var inputCard: some View {
@@ -183,7 +302,7 @@ private struct HomeImportTabView: View {
             }
 
             HStack(spacing: 8) {
-                TextField("Dán link vt.tiktok.com / tiktok.com...", text: $appState.inputText)
+                TextField("Dán link video hoặc slide /photo/...", text: $appState.inputText)
                     .textFieldStyle(.roundedBorder)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -364,7 +483,7 @@ private struct HomeImportTabView: View {
                 .buttonStyle(.borderedProminent)
 
                 Button {
-                    Task { await appState.prepareAudioDownload() }
+                    Task { await appState.prepareAudioDownload(vaultStore: vaultStore) }
                 } label: {
                     HStack(spacing: 6) {
                         if appState.isExportingAudio {
@@ -380,6 +499,30 @@ private struct HomeImportTabView: View {
                 }
                 .buttonStyle(.bordered)
                 .disabled(appState.isExportingAudio)
+            }
+
+            // Extra tools: Ringtone trimmer & Speech-to-Text
+            HStack(spacing: 10) {
+                Button {
+                    trimmerSourceURL = appState.exportedAudio?.fileURL ?? appState.videoURL
+                    showingAudioTrimmer = true
+                } label: {
+                    Label("Cắt MP3 / Chuông", systemImage: "scissors")
+                        .font(.caption.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(.bordered)
+
+                Button {
+                    showingTranscriptSheet = true
+                } label: {
+                    Label("Tách lời thoại AI", systemImage: "waveform.and.mic")
+                        .font(.caption.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(.bordered)
             }
 
             Divider()
@@ -413,14 +556,15 @@ private struct HomeImportTabView: View {
 
     private var quickGuideCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("Cách dùng siêu nhanh từ TikTok", systemImage: "bolt.fill")
+            Label("Tính năng mới trên TikKit v1.2", systemImage: "bolt.fill")
                 .font(.headline)
                 .foregroundStyle(.tint)
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("1. Trong app TikTok, bấm **Chia sẻ (Share)** → **Thêm (...)** → chọn **TikKit**.")
-                Text("2. Bấm **Copy Link Sạch** ngay, hoặc mở **TikKit** để tải **MP4 / MP3**.")
-                Text("3. Chuyển sang tab **Tạo GIF** hoặc **Sticker AI** ở thanh bên dưới để cắt GIF và tách nền gửi thẳng qua **Messenger / Zalo / iMessage**.")
+                Text("1. **Smart Clipboard:** Copy link TikTok rồi mở app là có banner 1 chạm xử lý.")
+                Text("2. **Slide ảnh `/photo/`:** Tải hàng loạt ảnh gốc không watermark & nhạc MP3.")
+                Text("3. **Sticker động không nền:** Bật tách nền AI từng frame ngay trong tab **Tạo GIF**.")
+                Text("4. **Kho Meme:** Lưu sẵn GIF/Sticker/MP3 để bấm 1 chạm Copy gửi Messenger.")
             }
             .font(.footnote)
             .foregroundStyle(.secondary)
@@ -465,7 +609,7 @@ private struct GIFTabView: View {
                     EmptyStudioPlaceholder(
                         icon: "sparkles.rectangle.stack",
                         title: "Chưa có video để tạo GIF",
-                        subtitle: "Tải video từ link TikTok hoặc chọn 1 video trong Thư viện ảnh để bắt đầu cắt GIF gửi Messenger.",
+                        subtitle: "Tải video từ link TikTok hoặc chọn 1 video trong Thư viện ảnh để cắt GIF hoặc Sticker động không nền.",
                         onPasteLink: {
                             appState.selectedTab = .home
                             appState.pasteFromClipboardAndProcess()
@@ -484,27 +628,70 @@ private struct GIFTabView: View {
 
 private struct StickerTabView: View {
     @EnvironmentObject private var appState: AppState
-    let onPickPhoto: () -> Void
+    let onPickVideo: () -> Void
+    let onPickImage: () -> Void
 
     var body: some View {
         NavigationStack {
             Group {
-                if let videoURL = appState.videoURL {
+                if appState.stickerSourceImage != nil || appState.videoURL != nil {
                     ScrollView {
                         VStack(spacing: 14) {
-                            ActiveVideoHeaderBar(
-                                title: appState.videoTitle,
-                                author: appState.videoAuthor,
-                                duration: appState.videoDuration,
-                                onChangeVideo: onPickPhoto
-                            )
+                            if let directImage = appState.stickerSourceImage {
+                                HStack(spacing: 10) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(appState.stickerSourceLabel.isEmpty ? "Ảnh đang chọn" : appState.stickerSourceLabel)
+                                            .font(.subheadline.weight(.semibold))
+                                            .lineLimit(1)
+                                        Text("Chế độ tách nền trực tiếp từ ảnh")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    if appState.videoURL != nil {
+                                        Button("Dùng video") {
+                                            appState.clearDirectStickerImage()
+                                        }
+                                        .font(.caption.bold())
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.small)
+                                    }
+                                    Button {
+                                        onPickImage()
+                                    } label: {
+                                        Label("Đổi ảnh", systemImage: "photo")
+                                            .font(.caption.bold())
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                }
+                                .padding(12)
+                                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 
-                            StickerStudioView(
-                                videoURL: videoURL,
-                                duration: appState.videoDuration,
-                                onToast: { appState.showToast($0) },
-                                onError: { appState.errorMessage = $0 }
-                            )
+                                StickerStudioView(
+                                    videoURL: appState.videoURL,
+                                    duration: appState.videoDuration,
+                                    directImage: directImage,
+                                    onToast: { appState.showToast($0) },
+                                    onError: { appState.errorMessage = $0 }
+                                )
+                            } else if let videoURL = appState.videoURL {
+                                ActiveVideoHeaderBar(
+                                    title: appState.videoTitle,
+                                    author: appState.videoAuthor,
+                                    duration: appState.videoDuration,
+                                    onChangeVideo: onPickVideo,
+                                    onPickImage: onPickImage
+                                )
+
+                                StickerStudioView(
+                                    videoURL: videoURL,
+                                    duration: appState.videoDuration,
+                                    directImage: nil,
+                                    onToast: { appState.showToast($0) },
+                                    onError: { appState.errorMessage = $0 }
+                                )
+                            }
                         }
                         .padding(.horizontal, 16)
                         .padding(.top, 8)
@@ -513,13 +700,14 @@ private struct StickerTabView: View {
                 } else {
                     EmptyStudioPlaceholder(
                         icon: "person.and.background.dotted",
-                        title: "Chưa có video để tạo Sticker AI",
-                        subtitle: "Nạp video TikTok hoặc chọn từ Thư viện ảnh, chọn đúng 1 khoảnh khắc rồi để AI trên iPhone tự tách nền.",
+                        title: "Chưa có video hoặc ảnh",
+                        subtitle: "Nạp video TikTok, chọn video hoặc chọn thẳng 1 ảnh từ Thư viện ảnh để tách nền AI tạo Sticker.",
                         onPasteLink: {
                             appState.selectedTab = .home
                             appState.pasteFromClipboardAndProcess()
                         },
-                        onPickPhoto: onPickPhoto
+                        onPickPhoto: onPickVideo,
+                        onPickImage: onPickImage
                     )
                 }
             }
@@ -529,7 +717,7 @@ private struct StickerTabView: View {
     }
 }
 
-// MARK: - Tab 4: Lịch sử
+// MARK: - Tab 5: Lịch sử
 
 private struct HistoryTabView: View {
     @EnvironmentObject private var appState: AppState
@@ -577,6 +765,9 @@ private struct HistoryTabView: View {
                             }
                             .padding(.vertical, 4)
                         }
+                        .onDelete { offsets in
+                            appState.deleteHistoryItems(at: offsets)
+                        }
                     }
                 }
             }
@@ -609,9 +800,10 @@ private struct ActiveVideoHeaderBar: View {
     let author: String
     let duration: Double
     let onChangeVideo: () -> Void
+    var onPickImage: (() -> Void)? = nil
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title.isEmpty ? "Video đang chỉnh sửa" : title)
                     .font(.subheadline.weight(.semibold))
@@ -621,10 +813,21 @@ private struct ActiveVideoHeaderBar: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            if let onPickImage {
+                Button {
+                    onPickImage()
+                } label: {
+                    Image(systemName: "photo")
+                        .font(.caption.bold())
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .accessibilityLabel("Chọn ảnh làm Sticker")
+            }
             Button {
                 onChangeVideo()
             } label: {
-                Label("Đổi video", systemImage: "photo.on.rectangle")
+                Label("Đổi video", systemImage: "film")
                     .font(.caption.bold())
             }
             .buttonStyle(.bordered)
@@ -641,6 +844,7 @@ private struct EmptyStudioPlaceholder: View {
     let subtitle: String
     let onPasteLink: () -> Void
     let onPickPhoto: () -> Void
+    var onPickImage: (() -> Void)? = nil
 
     var body: some View {
         VStack(spacing: 18) {
@@ -673,12 +877,24 @@ private struct EmptyStudioPlaceholder: View {
                 Button {
                     onPickPhoto()
                 } label: {
-                    Label("Chọn video từ Thư viện ảnh", systemImage: "photo.on.rectangle.angled")
+                    Label("Chọn video từ Thư viện ảnh", systemImage: "film")
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: 260)
                         .padding(.vertical, 10)
                 }
                 .buttonStyle(.bordered)
+
+                if let onPickImage {
+                    Button {
+                        onPickImage()
+                    } label: {
+                        Label("Chọn ảnh làm Sticker AI", systemImage: "photo.on.rectangle.angled")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: 260)
+                            .padding(.vertical, 10)
+                    }
+                    .buttonStyle(.bordered)
+                }
             }
             Spacer()
         }
@@ -688,14 +904,22 @@ private struct EmptyStudioPlaceholder: View {
 
 private struct SettingsSheetView: View {
     @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var vaultStore: VaultStore
     @Environment(\.dismiss) private var dismiss
+
+    private var appVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2.0"
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("Hành vi mặc định") {
+                    Toggle("Tự phát hiện link vừa copy (Smart Clipboard)", isOn: $appState.smartClipboardEnabled)
                     Toggle("Tự động copy link sạch vào Clipboard", isOn: $appState.autoCopyCleanLink)
                     Toggle("Ưu tiên tải video chất lượng HD", isOn: $appState.preferHDVideo)
+                    Toggle("Tự lưu GIF / Sticker / MP3 vào Kho Meme", isOn: $appState.autoSaveToVault)
+                    Toggle("Ưu tiên nhận diện giọng nói offline", isOn: $appState.preferOnDeviceSpeech)
                 }
 
                 Section {
@@ -712,15 +936,21 @@ private struct SettingsSheetView: View {
                     Text("Để trống sẽ dùng TikWM API công khai. Bạn có thể nhập URL Cobalt tự host (VD: https://your-cobalt.example.com/) nếu muốn.")
                 }
 
-                Section("Bộ nhớ tạm") {
+                Section("Lưu trữ & Bộ nhớ") {
+                    LabeledContent("Kho Meme", value: "\(vaultStore.items.count) mục • \(MediaExportHelper.formatByteCount(vaultStore.totalSizeBytes))")
+                    Button("Dọn toàn bộ Kho Meme", role: .destructive) {
+                        vaultStore.clearAll()
+                        appState.showToast("Đã dọn sạch Kho Meme")
+                    }
                     Button("Dọn file video / GIF / MP3 tạm", role: .destructive) {
                         appState.clearTemporaryCache()
                     }
                 }
 
                 Section("Thông tin") {
-                    LabeledContent("Phiên bản", value: "1.1.0")
+                    LabeledContent("Phiên bản", value: appVersion)
                     LabeledContent("Tách nền AI", value: "Apple Vision (On-Device)")
+                    LabeledContent("Tách lời thoại", value: "Apple Speech")
                     LabeledContent("Chế độ cài", value: "Personal Sideload (2 App IDs)")
                 }
             }

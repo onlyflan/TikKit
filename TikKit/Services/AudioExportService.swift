@@ -12,6 +12,7 @@ struct ExportedAudioResult: Equatable {
 enum AudioExportError: LocalizedError {
     case noAudioSource
     case noAudioTrack
+    case invalidTrimRange
     case exportSessionUnavailable
     case exportFailed(String)
 
@@ -20,7 +21,9 @@ enum AudioExportError: LocalizedError {
         case .noAudioSource:
             return "Chưa có nguồn video hoặc nhạc để tách âm thanh."
         case .noAudioTrack:
-            return "Video này không có kênh âm thanh."
+            return "Video/tệp này không có kênh âm thanh."
+        case .invalidTrimRange:
+            return "Đoạn cắt âm thanh phải dài tối thiểu 0.5 giây."
         case .exportSessionUnavailable:
             return "Không thể khởi tạo trình trích xuất âm thanh của iOS."
         case .exportFailed(let msg):
@@ -30,6 +33,14 @@ enum AudioExportError: LocalizedError {
 }
 
 enum AudioExportService {
+    /// Returns the exact duration in seconds of a local audio or video file.
+    static func loadDuration(of url: URL) async -> Double {
+        let asset = AVURLAsset(url: url)
+        guard let durationCM = try? await asset.load(.duration) else { return 0 }
+        let seconds = CMTimeGetSeconds(durationCM)
+        return (seconds.isFinite && seconds > 0) ? seconds : 0
+    }
+
     /// Downloads original MP3 from TikTok if available, or extracts audio on-device from local video as M4A.
     static func exportAudio(
         remoteMusicURL: URL?,
@@ -77,15 +88,71 @@ enum AudioExportService {
             throw AudioExportError.noAudioSource
         }
 
-        let asset = AVURLAsset(url: localVideoURL)
+        return try await extractAudioToM4A(from: localVideoURL, suggestedTitle: suggestedTitle)
+    }
+
+    /// Extracts the full audio track of a local video or audio file to M4A.
+    static func extractAudioToM4A(
+        from sourceURL: URL,
+        suggestedTitle: String
+    ) async throws -> ExportedAudioResult {
+        let baseName = sanitizeFileName(suggestedTitle)
+        let fileName = "\(baseName).m4a"
+        let outputURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent(fileName)
+        return try await exportM4A(
+            from: sourceURL,
+            outputURL: outputURL,
+            fileName: fileName,
+            displayTitle: suggestedTitle.isEmpty ? "Âm thanh trích xuất" : suggestedTitle,
+            timeRange: nil
+        )
+    }
+
+    /// Trims an MP3, M4A, or MP4 audio track into a custom clip / iPhone ringtone-ready M4A file.
+    static func trimAudio(
+        sourceURL: URL,
+        startTime: Double,
+        endTime: Double,
+        suggestedTitle: String
+    ) async throws -> ExportedAudioResult {
+        let duration = endTime - startTime
+        guard duration >= 0.5 else {
+            throw AudioExportError.invalidTrimRange
+        }
+
+        let baseName = sanitizeFileName(suggestedTitle)
+        let fileName = "\(baseName)_cat.m4a"
+        let outputURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent(fileName)
+
+        let range = CMTimeRange(
+            start: CMTime(seconds: max(0, startTime), preferredTimescale: 600),
+            duration: CMTime(seconds: duration, preferredTimescale: 600)
+        )
+
+        return try await exportM4A(
+            from: sourceURL,
+            outputURL: outputURL,
+            fileName: fileName,
+            displayTitle: "\(suggestedTitle.isEmpty ? "Nhạc cắt" : suggestedTitle) (Cắt)",
+            timeRange: range
+        )
+    }
+
+    private static func exportM4A(
+        from sourceURL: URL,
+        outputURL: URL,
+        fileName: String,
+        displayTitle: String,
+        timeRange: CMTimeRange?
+    ) async throws -> ExportedAudioResult {
+        let asset = AVURLAsset(url: sourceURL)
         let audioTracks = try await asset.loadTracks(withMediaType: .audio)
         guard !audioTracks.isEmpty else {
             throw AudioExportError.noAudioTrack
         }
 
-        let fileName = "\(baseName).m4a"
-        let outputURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent(fileName)
         if FileManager.default.fileExists(atPath: outputURL.path) {
             try? FileManager.default.removeItem(at: outputURL)
         }
@@ -99,6 +166,9 @@ enum AudioExportService {
 
         exportSession.outputURL = outputURL
         exportSession.outputFileType = .m4a
+        if let timeRange {
+            exportSession.timeRange = timeRange
+        }
 
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             exportSession.exportAsynchronously {
@@ -121,7 +191,7 @@ enum AudioExportService {
         return ExportedAudioResult(
             fileURL: outputURL,
             fileName: fileName,
-            displayTitle: suggestedTitle.isEmpty ? "Âm thanh trích xuất" : suggestedTitle,
+            displayTitle: displayTitle,
             formatLabel: "M4A",
             fileSizeBytes: size
         )

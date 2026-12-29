@@ -41,6 +41,12 @@ struct GeneratedStickerResult {
     let fileURL: URL
 }
 
+struct CapturedFrameResult {
+    let image: UIImage
+    let pngData: Data
+    let fileURL: URL
+}
+
 enum StickerProcessorError: LocalizedError {
     case frameExtractionFailed
     case subjectNotFound
@@ -77,6 +83,97 @@ enum AIStickerProcessor {
         } catch {
             throw StickerProcessorError.frameExtractionFailed
         }
+    }
+
+    /// Extracts a full-resolution original PNG frame without downscaling.
+    static func extractHDFrame(from videoURL: URL, at seconds: Double) async throws -> CapturedFrameResult {
+        let asset = AVURLAsset(url: videoURL)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        generator.maximumSize = .zero
+
+        let time = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
+        let cgImage: CGImage
+        do {
+            cgImage = try await generator.image(at: time).image
+        } catch {
+            throw StickerProcessorError.frameExtractionFailed
+        }
+
+        let image = UIImage(cgImage: cgImage)
+        guard let pngData = image.pngData() else {
+            throw StickerProcessorError.renderingFailed
+        }
+
+        let outputURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tikkit_hdframe_\(UUID().uuidString).png")
+        try pngData.write(to: outputURL, options: .atomic)
+        return CapturedFrameResult(image: image, pngData: pngData, fileURL: outputURL)
+    }
+
+    /// Removes background from a single GIF frame while keeping exact canvas extent so animated frames never jump.
+    static func cutoutFrameForGIF(
+        _ sourceCG: CGImage,
+        borderWidth: CGFloat,
+        borderColor: StickerBorderColor
+    ) throws -> CGImage {
+        let inputCI = CIImage(cgImage: sourceCG)
+        let request = VNGenerateForegroundInstanceMaskRequest()
+        let handler = VNImageRequestHandler(ciImage: inputCI, options: [:])
+        try handler.perform([request])
+
+        guard let observation = request.results?.first,
+              !observation.allInstances.isEmpty else {
+            throw StickerProcessorError.subjectNotFound
+        }
+
+        let maskBuffer = try observation.generateScaledMaskForImage(
+            forInstances: observation.allInstances,
+            from: handler
+        )
+        let maskCI = CIImage(cvPixelBuffer: maskBuffer)
+
+        let blendFilter = CIFilter.blendWithMask()
+        blendFilter.inputImage = inputCI
+        blendFilter.backgroundImage = CIImage.empty()
+        blendFilter.maskImage = maskCI
+
+        guard let cutoutCI = blendFilter.outputImage else {
+            throw StickerProcessorError.renderingFailed
+        }
+
+        let extent = inputCI.extent
+        var compositedCI = cutoutCI
+
+        if borderWidth > 0.5 {
+            let maxSide = max(extent.width, extent.height)
+            let scaledBorder = (borderWidth / 480.0) * maxSide
+            let blackMargin = CIImage(color: .black).cropped(to: extent)
+            let paddedMask = maskCI.composited(over: blackMargin).cropped(to: extent)
+            let morphFilter = CIFilter.morphologyMaximum()
+            morphFilter.inputImage = paddedMask
+            morphFilter.radius = Float(scaledBorder)
+
+            if let dilatedMask = morphFilter.outputImage?.cropped(to: extent) {
+                let borderColorImage = CIImage(color: CIColor(color: borderColor.uiColor))
+                    .cropped(to: extent)
+                let borderBlend = CIFilter.blendWithMask()
+                borderBlend.inputImage = borderColorImage
+                borderBlend.backgroundImage = CIImage.empty()
+                borderBlend.maskImage = dilatedMask
+
+                if let borderCI = borderBlend.outputImage {
+                    compositedCI = cutoutCI.composited(over: borderCI)
+                }
+            }
+        }
+
+        guard let renderedCG = ciContext.createCGImage(compositedCI, from: extent) else {
+            throw StickerProcessorError.renderingFailed
+        }
+        return renderedCG
     }
 
     /// Generates a 512x512 transparent PNG sticker using Apple's on-device Vision foreground instance mask (iOS 17+).

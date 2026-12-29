@@ -184,7 +184,7 @@ jobs:
                       "bundleIdentifier": "com.personal.tikkit.app",
                       "developerName": owner,
                       "subtitle": "Link sạch TikTok, Tạo GIF & Sticker AI",
-                      "localizedDescription": "Tool cá nhân cho TikTok trên iOS:\n• Share Extension ngay trong TikTok: tự xoá mã tracking / thông tin người share.\n• Tạo GIF động từ link TikTok hoặc Thư viện ảnh, copy dán thẳng vào Messenger/Zalo/iMessage.\n• Tách nền AI 100% trên iPhone (Apple Vision) tạo Sticker 512x512 PNG trong suốt kèm viền sticker & chữ meme.",
+                      "localizedDescription": "Tool cá nhân cho TikTok trên iOS (v1.2.0):\n• Share Extension ngay trong TikTok: tự xoá mã tracking / thông tin người share.\n• Smart Clipboard: tự phát hiện link vừa copy.\n• Hỗ trợ bài Slide ảnh (/photo/) không watermark & tải nhạc MP3.\n• Tạo GIF động & Sticker động tách nền AI từng frame gửi thẳng Messenger/Zalo/iMessage.\n• Tạo Sticker AI 512x512 PNG trong suốt từ frame video hoặc ảnh + chụp frame HD gốc.\n• Cắt đoạn MP3 / làm nhạc chuông .m4a, tách lời thoại AI thành văn bản & Kho Meme lưu trữ.",
                       "iconURL": icon_url,
                       "tintColor": "#FE2C55",
                       "category": "utilities",
@@ -193,7 +193,8 @@ jobs:
                           "entitlements": [],
                           "privacy": {
                               "NSPhotoLibraryUsageDescription": "TikKit cần truy cập Thư viện ảnh để bạn chọn video tạo GIF và Sticker.",
-                              "NSPhotoLibraryAddUsageDescription": "TikKit cần quyền lưu ảnh GIF, Sticker trong suốt và video vào Thư viện ảnh của bạn."
+                              "NSPhotoLibraryAddUsageDescription": "TikKit cần quyền lưu ảnh GIF, Sticker trong suốt và video vào Thư viện ảnh của bạn.",
+                              "NSSpeechRecognitionUsageDescription": "TikKit cần quyền nhận diện giọng nói để tách lời thoại trong video TikTok thành văn bản ngay trên máy."
                           }
                       },
                       "versions": versions
