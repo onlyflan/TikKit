@@ -1,6 +1,30 @@
 # TikKit — Tool TikTok cá nhân cho iOS (Link sạch, GIF & AI Sticker)
 
-Ứng dụng iOS native (SwiftUI, iOS 17+) dùng cá nhân — tích hợp **Share Extension** chạy trực tiếp từ nút *Chia sẻ* trong app TikTok, tự động đóng gói file `.ipa` qua **GitHub Actions (macOS)** mà không cần máy Mac.
+Ứng dụng iOS native (SwiftUI, iOS 17+) dùng cá nhân — tích hợp **Share Extension** chạy trực tiếp từ nút *Chia sẻ* trong app TikTok, tự động đóng gói file `.ipa` qua **GitHub Actions (macOS)** và hỗ trợ **tự cập nhật 1 chạm ngay trong SideStore / AltStore** mà không cần máy Mac hay cắm lại máy tính.
+
+---
+
+## Cài đặt & Cập nhật 1 chạm qua SideStore / AltStore (Khuyên dùng)
+
+Chỉ cần thêm nguồn (Source) **1 lần duy nhất**, sau này mỗi khi có bản build mới chỉ cần mở SideStore trên iPhone bấm **Update** như App Store:
+
+- **Link Source URL (Copy dán vào SideStore → Sources → `+`):**
+  ```
+  https://raw.githubusercontent.com/onlyflan/TikKit/sidestore-source/apps.json
+  ```
+- **Mở trên iPhone để thêm nhanh:**
+  - SideStore: `sidestore://source?url=https://raw.githubusercontent.com/onlyflan/TikKit/sidestore-source/apps.json`
+  - AltStore Classic: `altstore://source?url=https://raw.githubusercontent.com/onlyflan/TikKit/sidestore-source/apps.json`
+
+### Các bước cài lần đầu bằng SideStore
+1. Cài **SideStore** lên iPhone 1 lần duy nhất (theo hướng dẫn tại `sidestore.io`).
+2. Mở **SideStore** → tab **Sources** → bấm **`+`** → dán link `apps.json` ở trên → **Add Source**.
+3. Chọn **TikKit** → bấm **FREE / Install** → **nhớ chọn "Keep App Extensions"** để hiện nút **TikKit** trong menu *Chia sẻ* của app TikTok!
+4. Vào **Cài đặt iPhone → Cài đặt chung → Quản lý VPN & Thiết bị** → Tin cậy tài khoản Apple ID của bạn.
+
+> Từ lần build sau trở đi: khi có bản mới, bạn chỉ cần bật VPN của SideStore (StosVPN/WireGuard) → mở **SideStore → My Apps** → bấm **Update** là lên bản mới ngay trên iPhone, không cần cắm máy tính!
+
+---
 
 ## Tính năng chính
 
@@ -22,25 +46,6 @@
 
 ---
 
-## Cách lấy file `TikKit.ipa` (Không cần Mac)
+## Cách cài thủ công qua Sideloadly (Windows)
 
-1. Push repo này lên GitHub (public hoặc private đều được).
-2. Vào tab **Actions** → chọn workflow **Build iOS IPA** → bấm **Run workflow** (hoặc tự chạy mỗi khi push nhánh `main`).
-3. Sau khoảng 2–3 phút, mở lần chạy xanh mới nhất → kéo xuống mục **Artifacts** → tải **TikKit-iOS-IPA** rồi giải nén ra file `TikKit.ipa`.
-
----
-
-## Cách cài `TikKit.ipa` lên iPhone (iOS 17+)
-
-### Cách 1: SideStore (Khuyên dùng — tự gia hạn ngay trên iPhone qua Wi-Fi)
-1. Cài **SideStore** lên iPhone lần đầu bằng máy tính Windows (theo hướng dẫn tại `sidestore.io`).
-2. Tải `TikKit.ipa` về ứng dụng **Tệp (Files)** trên iPhone.
-3. Mở **SideStore** → tab **My Apps** → bấm dấu **`+`** → chọn `TikKit.ipa` → chọn **Keep App Extensions** (để giữ Share Extension trong TikTok!).
-4. Vào **Cài đặt iPhone → Cài đặt chung → Quản lý VPN & Thiết bị** → Tin cậy tài khoản Apple ID của bạn.
-
-### Cách 2: Sideloadly (Windows — nhanh nhất)
-1. Cài [Sideloadly](https://sideloadly.io/) trên Windows và cắm cáp kết nối iPhone.
-2. Kéo thả file `TikKit.ipa` vào Sideloadly, đăng nhập Apple ID, bấm **Start**.
-3. Trên iPhone bật **Chế độ nhà phát triển** (*Cài đặt → Quyền riêng tư & Bảo mật → Chế độ nhà phát triển*) và Tin cậy chứng chỉ.
-
-> **Mẹo dùng với Messenger:** Sau khi tạo GIF hoặc Sticker trong TikKit, bấm nút **Copy GIF** hoặc **Copy Sticker**, chuyển sang khung chat Messenger/Zalo, chạm vào ô nhập chữ rồi bấm **Dán (Paste)** để gửi trực tiếp!
+Nếu không dùng SideStore, bạn vẫn có thể tải file `.ipa` mới nhất tại mục [Releases](https://github.com/onlyflan/TikKit/releases) rồi kéo thả vào [Sideloadly](https://sideloadly.io/) để cài.
