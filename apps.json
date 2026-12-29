@@ -1,0 +1,41 @@
+{
+  "name": "TikKit Personal Source",
+  "identifier": "com.personal.tikkit.source",
+  "subtitle": "Cài đặt & tự cập nhật TikKit trên SideStore / AltStore",
+  "description": "Nguồn cài đặt trực tiếp cho ứng dụng TikKit (Link sạch TikTok, tạo GIF động & tách nền Sticker AI on-device).",
+  "iconURL": "https://raw.githubusercontent.com/onlyflan/TikKit/main/TikKit/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+  "tintColor": "#FE2C55",
+  "website": "https://github.com/onlyflan/TikKit",
+  "apps": [
+    {
+      "name": "TikKit",
+      "bundleIdentifier": "com.personal.tikkit.app",
+      "developerName": "onlyflan",
+      "subtitle": "Link sạch TikTok, Tạo GIF & Sticker AI",
+      "localizedDescription": "Tool cá nhân cho TikTok trên iOS:\n• Share Extension ngay trong TikTok: tự xoá mã tracking / thông tin người share.\n• Tạo GIF động từ link TikTok hoặc Thư viện ảnh, copy dán thẳng vào Messenger/Zalo/iMessage.\n• Tách nền AI 100% trên iPhone (Apple Vision) tạo Sticker 512x512 PNG trong suốt kèm viền sticker & chữ meme.",
+      "iconURL": "https://raw.githubusercontent.com/onlyflan/TikKit/main/TikKit/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+      "tintColor": "#FE2C55",
+      "category": "utilities",
+      "screenshots": [],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSPhotoLibraryUsageDescription": "TikKit cần truy cập Thư viện ảnh để bạn chọn video tạo GIF và Sticker.",
+          "NSPhotoLibraryAddUsageDescription": "TikKit cần quyền lưu ảnh GIF, Sticker trong suốt và video vào Thư viện ảnh của bạn."
+        }
+      },
+      "versions": [
+        {
+          "version": "1.0.0",
+          "buildVersion": "2",
+          "date": "2026-12-29T06:40:27Z",
+          "localizedDescription": "Build #2: feat: add automated SideStore/AltStore apps.json source feed and GitHub Releases",
+          "downloadURL": "https://github.com/onlyflan/TikKit/releases/download/v1.0.0-b2/TikKit-1.0.0-b2.ipa",
+          "size": 523726,
+          "minOSVersion": "17.0"
+        }
+      ]
+    }
+  ],
+  "news": []
+}
