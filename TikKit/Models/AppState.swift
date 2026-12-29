@@ -23,15 +23,17 @@ struct VideoMovieTransferable: Transferable {
     }
 }
 
-enum StudioMode: String, CaseIterable, Identifiable {
-    case gif = "Tạo GIF"
-    case sticker = "Tạo Sticker AI"
-
-    var id: String { rawValue }
+enum AppTab: Hashable {
+    case home
+    case gif
+    case sticker
+    case history
 }
 
 @MainActor
 final class AppState: ObservableObject {
+    @Published var selectedTab: AppTab = .home
+
     @Published var inputText: String = ""
     @Published var cleanResult: CleanLinkResult?
     @Published var history: [CleanLinkResult] = []
@@ -41,7 +43,12 @@ final class AppState: ObservableObject {
     @Published var videoTitle: String = ""
     @Published var videoAuthor: String = ""
 
-    @Published var studioMode: StudioMode = .gif
+    @Published var musicDownloadURL: URL?
+    @Published var musicTitle: String = ""
+    @Published var musicAuthor: String = ""
+    @Published var exportedAudio: ExportedAudioResult?
+    @Published var isExportingAudio: Bool = false
+
     @Published var isBusy: Bool = false
     @Published var busyMessage: String = ""
     @Published var errorMessage: String?
@@ -81,6 +88,7 @@ final class AppState: ObservableObject {
         let host = url.host?.lowercased() ?? ""
 
         if host == "pick-photo" {
+            selectedTab = .home
             shouldOpenPhotoPicker = true
             return
         }
@@ -89,6 +97,7 @@ final class AppState: ObservableObject {
            let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
            let rawTarget = components.queryItems?.first(where: { $0.name == "url" })?.value,
            !rawTarget.isEmpty {
+            selectedTab = .home
             inputText = rawTarget
             Task {
                 await cleanAndLoadVideo(rawInput: rawTarget)
@@ -97,7 +106,8 @@ final class AppState: ObservableObject {
     }
 
     func pasteFromClipboardAndProcess() {
-        guard let pasted = UIPasteboard.general.string, !pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard let pasted = UIPasteboard.general.string,
+              !pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             showToast("Clipboard đang trống")
             return
         }
@@ -164,7 +174,7 @@ final class AppState: ObservableObject {
                 return
             }
 
-            busyMessage = "Đang lấy luồng video..."
+            busyMessage = "Đang lấy luồng video & nhạc..."
             let resolved = try await TikTokVideoResolver.resolveMedia(
                 from: cleaned.cleanURL,
                 preferHD: preferHDVideo
@@ -175,7 +185,10 @@ final class AppState: ObservableObject {
             await loadLocalVideo(
                 url: localURL,
                 title: resolved.title,
-                author: resolved.authorName
+                author: resolved.authorName,
+                musicURL: resolved.musicDownloadURL,
+                musicTitle: resolved.musicTitle ?? "",
+                musicAuthor: resolved.musicAuthor ?? ""
             )
 
             isBusy = false
@@ -188,8 +201,16 @@ final class AppState: ObservableObject {
         }
     }
 
-    func loadLocalVideo(url: URL, title: String = "Video từ Thư viện", author: String = "Photos") async {
+    func loadLocalVideo(
+        url: URL,
+        title: String = "Video từ Thư viện",
+        author: String = "Photos",
+        musicURL: URL? = nil,
+        musicTitle: String = "",
+        musicAuthor: String = ""
+    ) async {
         errorMessage = nil
+        exportedAudio = nil
         let asset = AVURLAsset(url: url)
         do {
             let durationCM = try await asset.load(.duration)
@@ -197,6 +218,9 @@ final class AppState: ObservableObject {
             videoDuration = (seconds.isFinite && seconds > 0) ? seconds : 0
             videoTitle = title
             videoAuthor = author
+            musicDownloadURL = musicURL
+            self.musicTitle = musicTitle
+            self.musicAuthor = musicAuthor
             videoURL = url
         } catch {
             errorMessage = "Không thể đọc thời lượng video: \(error.localizedDescription)"
@@ -213,7 +237,34 @@ final class AppState: ObservableObject {
         guard let url = videoURL else { return }
         do {
             try await MediaExportHelper.saveFileToPhotos(url, isVideo: true)
-            showToast("Đã lưu video gốc vào Ảnh!")
+            showToast("Đã lưu video MP4 vào Ảnh!")
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func prepareAudioDownload() async {
+        guard videoURL != nil || musicDownloadURL != nil else {
+            errorMessage = "Chưa có video hoặc link TikTok để tải MP3."
+            return
+        }
+
+        errorMessage = nil
+        isExportingAudio = true
+        defer { isExportingAudio = false }
+
+        let suggested = !musicTitle.isEmpty
+            ? musicTitle
+            : (!videoTitle.isEmpty ? videoTitle : "TikKit_Audio")
+
+        do {
+            let result = try await AudioExportService.exportAudio(
+                remoteMusicURL: musicDownloadURL,
+                localVideoURL: videoURL,
+                suggestedTitle: suggested
+            )
+            exportedAudio = result
+            showToast("Sẵn sàng tải \(result.formatLabel) (\(MediaExportHelper.formatByteCount(result.fileSizeBytes)))!")
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -227,10 +278,14 @@ final class AppState: ObservableObject {
     func clearTemporaryCache() {
         let tmp = FileManager.default.temporaryDirectory
         if let files = try? FileManager.default.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil) {
-            for file in files where file.lastPathComponent.hasPrefix("tikkit_") {
-                try? FileManager.default.removeItem(at: file)
+            for file in files {
+                let name = file.lastPathComponent
+                if name.hasPrefix("tikkit_") || name.hasSuffix(".mp3") || name.hasSuffix(".m4a") {
+                    try? FileManager.default.removeItem(at: file)
+                }
             }
         }
+        exportedAudio = nil
         showToast("Đã dọn bộ nhớ tạm")
     }
 

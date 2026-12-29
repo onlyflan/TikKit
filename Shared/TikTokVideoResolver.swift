@@ -3,6 +3,9 @@ import Foundation
 public struct ResolvedTikTokMedia: Equatable {
     public let cleanURL: String
     public let videoDownloadURL: URL
+    public let musicDownloadURL: URL?
+    public let musicTitle: String?
+    public let musicAuthor: String?
     public let title: String
     public let authorName: String
     public let coverURL: URL?
@@ -24,7 +27,7 @@ public enum VideoResolverError: LocalizedError {
         case .missingVideoStream:
             return "Link này không chứa luồng video (có thể là ảnh slide hoặc video riêng tư)."
         case .downloadFailed(let msg):
-            return "Tải video thất bại: \(msg)"
+            return "Tải tệp thất bại: \(msg)"
         }
     }
 }
@@ -33,13 +36,16 @@ public enum TikTokVideoResolver {
     public static let defaultEndpoint = "https://www.tikwm.com/api/"
     public static let customEndpointDefaultsKey = "tikkit.customResolverEndpoint"
 
+    private static let mobileUserAgent =
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"
+
     public static var activeEndpoint: String {
         let saved = UserDefaults.standard.string(forKey: customEndpointDefaultsKey)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return saved.isEmpty ? defaultEndpoint : saved
     }
 
-    /// Resolves a clean TikTok URL to a direct MP4 download URL using TikWM API (default) or a custom endpoint.
+    /// Resolves a clean TikTok URL to direct MP4 and MP3 download URLs using TikWM API (default) or a custom endpoint.
     public static func resolveMedia(from cleanURL: String, preferHD: Bool = true) async throws -> ResolvedTikTokMedia {
         let endpoint = activeEndpoint
         if endpoint.contains("tikwm.com") {
@@ -51,12 +57,21 @@ public enum TikTokVideoResolver {
 
     /// Downloads the resolved MP4 stream to a temporary file on disk for native AVFoundation processing.
     public static func downloadVideo(from media: ResolvedTikTokMedia) async throws -> URL {
-        var request = URLRequest(url: media.videoDownloadURL)
-        request.timeoutInterval = 45
-        request.setValue(
-            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
-            forHTTPHeaderField: "User-Agent"
+        try await downloadFile(
+            from: media.videoDownloadURL,
+            fileName: "tikkit_video_\(UUID().uuidString).mp4"
         )
+    }
+
+    /// Downloads the resolved MP3 audio track directly to a temporary file.
+    public static func downloadAudio(from audioURL: URL, fileName: String) async throws -> URL {
+        try await downloadFile(from: audioURL, fileName: fileName)
+    }
+
+    private static func downloadFile(from remoteURL: URL, fileName: String) async throws -> URL {
+        var request = URLRequest(url: remoteURL)
+        request.timeoutInterval = 45
+        request.setValue(mobileUserAgent, forHTTPHeaderField: "User-Agent")
 
         let (tempURL, response): (URL, URLResponse)
         do {
@@ -70,7 +85,7 @@ public enum TikTokVideoResolver {
         }
 
         let destination = FileManager.default.temporaryDirectory
-            .appendingPathComponent("tikkit_video_\(UUID().uuidString).mp4")
+            .appendingPathComponent(fileName)
         if FileManager.default.fileExists(atPath: destination.path) {
             try? FileManager.default.removeItem(at: destination)
         }
@@ -111,29 +126,14 @@ public enum TikTokVideoResolver {
         }
 
         let rawVideoString = (preferHD ? payload.hdplay : nil) ?? payload.play ?? payload.wmplay
-        guard let rawVideoString, !rawVideoString.isEmpty else {
+        guard let rawVideoString, !rawVideoString.isEmpty,
+              let videoURL = normalizeTikWMURL(rawVideoString) else {
             throw VideoResolverError.missingVideoStream
         }
 
-        let videoURL: URL
-        if rawVideoString.hasPrefix("http") {
-            guard let absolute = URL(string: rawVideoString) else {
-                throw VideoResolverError.missingVideoStream
-            }
-            videoURL = absolute
-        } else {
-            guard let relative = URL(string: "https://www.tikwm.com\(rawVideoString)") else {
-                throw VideoResolverError.missingVideoStream
-            }
-            videoURL = relative
-        }
-
-        let coverURL: URL? = payload.cover.flatMap { coverStr in
-            if coverStr.hasPrefix("http") {
-                return URL(string: coverStr)
-            }
-            return URL(string: "https://www.tikwm.com\(coverStr)")
-        }
+        let rawMusicString = payload.music_info?.play ?? payload.music
+        let musicURL = rawMusicString.flatMap { normalizeTikWMURL($0) }
+        let coverURL = payload.cover.flatMap { normalizeTikWMURL($0) }
 
         let author = payload.author?.nickname
             ?? payload.author?.unique_id.map { "@\($0)" }
@@ -142,11 +142,23 @@ public enum TikTokVideoResolver {
         return ResolvedTikTokMedia(
             cleanURL: cleanURL,
             videoDownloadURL: videoURL,
+            musicDownloadURL: musicURL,
+            musicTitle: payload.music_info?.title?.trimmingCharacters(in: .whitespacesAndNewlines),
+            musicAuthor: payload.music_info?.author?.trimmingCharacters(in: .whitespacesAndNewlines),
             title: payload.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "TikTok Video",
             authorName: author,
             coverURL: coverURL,
             durationSeconds: payload.duration.map { Double($0) }
         )
+    }
+
+    private static func normalizeTikWMURL(_ raw: String) -> URL? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.hasPrefix("http") {
+            return URL(string: trimmed)
+        }
+        return URL(string: "https://www.tikwm.com\(trimmed)")
     }
 
     // MARK: - Self-hosted Cobalt-compatible API (POST JSON {"url": "..."})
@@ -184,6 +196,9 @@ public enum TikTokVideoResolver {
         return ResolvedTikTokMedia(
             cleanURL: cleanURL,
             videoDownloadURL: videoURL,
+            musicDownloadURL: nil,
+            musicTitle: nil,
+            musicAuthor: nil,
             title: decoded.filename ?? "TikTok Video",
             authorName: "TikTok",
             coverURL: nil,
@@ -205,7 +220,15 @@ private struct TikWMData: Decodable {
     let play: String?
     let hdplay: String?
     let wmplay: String?
+    let music: String?
+    let music_info: TikWMMusicInfo?
     let author: TikWMAuthor?
+}
+
+private struct TikWMMusicInfo: Decodable {
+    let title: String?
+    let author: String?
+    let play: String?
 }
 
 private struct TikWMAuthor: Decodable {
