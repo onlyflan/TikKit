@@ -12,7 +12,7 @@
       "bundleIdentifier": "com.personal.tikkit.app",
       "developerName": "onlyflan",
       "subtitle": "Link sạch TikTok, Tạo GIF & Sticker AI",
-      "localizedDescription": "Tool cá nhân cho TikTok trên iOS (v1.2.0):\n• Share Extension ngay trong TikTok: tự xoá mã tracking / thông tin người share.\n• Smart Clipboard: tự phát hiện link vừa copy.\n• Hỗ trợ bài Slide ảnh (/photo/) không watermark & tải nhạc MP3.\n• Tạo GIF động & Sticker động tách nền AI từng frame gửi thẳng Messenger/Zalo/iMessage.\n• Tạo Sticker AI 512x512 PNG trong suốt từ frame video hoặc ảnh + chụp frame HD gốc.\n• Cắt đoạn MP3 / làm nhạc chuông .m4a, tách lời thoại AI thành văn bản & Kho Meme lưu trữ.",
+      "localizedDescription": "Tool cá nhân cho TikTok & mạng xã hội trên iOS (v1.3.0):\n• Lọc link sạch đa nền tảng (TikTok/Douyin, Instagram, YouTube, X, Threads, Facebook) + hỗ trợ Cobalt v10+ (API Key lưu Keychain) tự fallback về TikWM.\n• Smart Clipboard, Share Extension nhận cả Link/Video/Ảnh & Phím tắt Apple Shortcuts (Action Button / Back Tap).\n• Studio Pro: Filmstrip timeline kéo chọn frame chính xác, Audio Waveform + Fade-in/out làm nhạc chuông, tách nền AI chọn riêng từng chủ thể (Vision), Crop tỉ lệ & chữ meme kéo thả.\n• Xuất GIF / APNG siêu nét (streaming tiết kiệm RAM, tự nén giới hạn MB, có nút Huỷ), hỗ trợ Slide ảnh (/photo/) kèm Lightbox & ghép Slideshow MP4/GIF có nhạc nền.\n• Kho Meme Pro: Yêu thích, đổi tên, gắn thẻ (Tags), tải thumbnail mượt & Sao lưu/Khôi phục toàn bộ ra file .zip (giữ nguyên dữ liệu khi cài lại qua SideStore).\n• Giữ đúng 2 App IDs gọn gàng cho tài khoản Apple miễn phí.",
       "iconURL": "https://raw.githubusercontent.com/onlyflan/TikKit/main/TikKit/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
       "tintColor": "#FE2C55",
       "category": "utilities",
@@ -26,6 +26,15 @@
         }
       },
       "versions": [
+        {
+          "version": "1.3.0",
+          "buildVersion": "11",
+          "date": "2026-12-30T13:04:01Z",
+          "localizedDescription": "Build #11: release: TikKit v1.3.0 full upgrade",
+          "downloadURL": "https://github.com/onlyflan/TikKit/releases/download/v1.3.0-b11/TikKit-1.3.0-b11.ipa",
+          "size": 1359252,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "1.2.0",
           "buildVersion": "4",
