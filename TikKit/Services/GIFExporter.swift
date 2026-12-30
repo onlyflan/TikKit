@@ -55,8 +55,8 @@ struct GIFExportConfig: Equatable {
     var removeBackground: Bool = false
     var cutoutBorderWidth: CGFloat = 6
     var cutoutBorderColor: StickerBorderColor = .white
-    var captionText: String = ""
-    var captionAtTop: Bool = false
+    var cropPreset: MediaCropPreset = .original
+    var caption: MemeCaptionStyle = MemeCaptionStyle()
     var outputFormat: AnimatedOutputFormat = .gif
     var sizeLimit: GIFFileSizeLimit = .unlimited
 }
@@ -176,7 +176,7 @@ enum GIFExporter {
             sampleTimes.append(CMTime(seconds: seconds, preferredTimescale: 600))
         }
 
-        let trimmedCaption = config.captionText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasCaption = !config.caption.trimmedText.isEmpty
         let estimatedDelay = max(0.03, (clampedDuration / config.speed) / Double(max(1, frameCount)))
 
         if config.boomerang {
@@ -190,7 +190,7 @@ enum GIFExporter {
                     generator: generator,
                     time: time,
                     config: config,
-                    trimmedCaption: trimmedCaption
+                    hasCaption: hasCaption
                 ) {
                     extractedFrames.append(frame)
                 }
@@ -257,7 +257,7 @@ enum GIFExporter {
                     generator: generator,
                     time: time,
                     config: config,
-                    trimmedCaption: trimmedCaption
+                    hasCaption: hasCaption
                 ) {
                     CGImageDestinationAddImage(destination, frame, frameProps as CFDictionary)
                     writtenCount += 1
@@ -291,31 +291,32 @@ enum GIFExporter {
         generator: AVAssetImageGenerator,
         time: CMTime,
         config: GIFExportConfig,
-        trimmedCaption: String
+        hasCaption: Bool
     ) -> CGImage? {
         guard let rawCG = try? generator.copyCGImage(at: time, actualTime: nil) else {
             return nil
         }
 
+        let croppedCG = config.cropPreset.apply(to: rawCG)
+
         let processedCG: CGImage?
         if config.removeBackground {
             processedCG = try? AIStickerProcessor.cutoutFrameForGIF(
-                rawCG,
+                croppedCG,
                 borderWidth: config.cutoutBorderWidth,
                 borderColor: config.cutoutBorderColor
             )
         } else {
-            processedCG = rawCG
+            processedCG = croppedCG
         }
 
         guard let frameCG = processedCG else { return nil }
 
-        if !trimmedCaption.isEmpty,
-           let annotated = renderCaption(
-            trimmedCaption,
-            atTop: config.captionAtTop,
-            preserveAlpha: config.removeBackground,
-            onto: frameCG
+        if hasCaption,
+           let annotated = MemeCaptionRenderer.renderCaption(
+            config.caption,
+            onto: frameCG,
+            preserveAlpha: config.removeBackground
            ) {
             return annotated
         }
@@ -381,59 +382,5 @@ enum GIFExporter {
                 ]
             ]
         }
-    }
-
-    private static func renderCaption(
-        _ text: String,
-        atTop: Bool,
-        preserveAlpha: Bool,
-        onto cgImage: CGImage
-    ) -> CGImage? {
-        let size = CGSize(width: cgImage.width, height: cgImage.height)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1.0
-        format.opaque = !preserveAlpha
-
-        let renderer = UIGraphicsImageRenderer(size: size, format: format)
-        let uiImage = renderer.image { _ in
-            UIImage(cgImage: cgImage).draw(in: CGRect(origin: .zero, size: size))
-
-            let fontSize = max(18, min(size.width, size.height) * 0.085)
-            let paragraph = NSMutableParagraphStyle()
-            paragraph.alignment = .center
-            paragraph.lineBreakMode = .byWordWrapping
-
-            let attributes: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: fontSize, weight: .black),
-                .foregroundColor: UIColor.white,
-                .strokeColor: UIColor.black,
-                .strokeWidth: -5.0,
-                .paragraphStyle: paragraph
-            ]
-
-            let horizontalPadding = size.width * 0.06
-            let maxWidth = size.width - horizontalPadding * 2
-            let attributed = NSAttributedString(string: text, attributes: attributes)
-            let textBounds = attributed.boundingRect(
-                with: CGSize(width: maxWidth, height: size.height * 0.4),
-                options: [.usesLineFragmentOrigin, .usesFontLeading],
-                context: nil
-            )
-
-            let verticalMargin = size.height * 0.06
-            let yPos: CGFloat = atTop
-                ? verticalMargin
-                : max(verticalMargin, size.height - textBounds.height - verticalMargin)
-
-            let drawRect = CGRect(
-                x: horizontalPadding,
-                y: yPos,
-                width: maxWidth,
-                height: ceil(textBounds.height) + 4
-            )
-            attributed.draw(in: drawRect)
-        }
-
-        return uiImage.cgImage
     }
 }

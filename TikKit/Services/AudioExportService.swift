@@ -41,6 +41,19 @@ enum AudioExportService {
         return (seconds.isFinite && seconds > 0) ? seconds : 0
     }
 
+    /// Clamps fade-in and fade-out durations so their sum never exceeds clip duration.
+    static func clampFadeDurations(duration: Double, fadeIn: Double, fadeOut: Double) -> (fadeIn: Double, fadeOut: Double) {
+        let safeDur = max(0, duration)
+        let inDur = max(0, fadeIn)
+        let outDur = max(0, fadeOut)
+        let total = inDur + outDur
+        guard total > safeDur, total > 0 else {
+            return (inDur, outDur)
+        }
+        let scale = safeDur / total
+        return (inDur * scale, outDur * scale)
+    }
+
     /// Downloads original MP3 from TikTok if available, or extracts audio on-device from local video as M4A.
     static func exportAudio(
         remoteMusicURL: URL?,
@@ -49,7 +62,6 @@ enum AudioExportService {
     ) async throws -> ExportedAudioResult {
         let baseName = sanitizeFileName(suggestedTitle)
 
-        // 1. Prefer direct original MP3 stream from TikTok when available
         if let remoteMusicURL {
             let fileName = "\(baseName).mp3"
             do {
@@ -76,14 +88,12 @@ enum AudioExportService {
                     )
                 }
             } catch {
-                // Fall back to local audio track extraction if direct music download fails
                 if localVideoURL == nil {
                     throw error
                 }
             }
         }
 
-        // 2. Fallback: Extract audio track locally from the video file (works offline for Photos videos too!)
         guard let localVideoURL else {
             throw AudioExportError.noAudioSource
         }
@@ -105,16 +115,20 @@ enum AudioExportService {
             outputURL: outputURL,
             fileName: fileName,
             displayTitle: suggestedTitle.isEmpty ? "Âm thanh trích xuất" : suggestedTitle,
-            timeRange: nil
+            timeRange: nil,
+            fadeInSeconds: 0,
+            fadeOutSeconds: 0
         )
     }
 
-    /// Trims an MP3, M4A, or MP4 audio track into a custom clip / iPhone ringtone-ready M4A file.
+    /// Trims an MP3, M4A, or MP4 audio track into a custom clip / iPhone ringtone-ready M4A file with optional fade-in/out.
     static func trimAudio(
         sourceURL: URL,
         startTime: Double,
         endTime: Double,
-        suggestedTitle: String
+        suggestedTitle: String,
+        fadeInSeconds: Double = 0,
+        fadeOutSeconds: Double = 0
     ) async throws -> ExportedAudioResult {
         let duration = endTime - startTime
         guard duration >= 0.5 else {
@@ -136,7 +150,9 @@ enum AudioExportService {
             outputURL: outputURL,
             fileName: fileName,
             displayTitle: "\(suggestedTitle.isEmpty ? "Nhạc cắt" : suggestedTitle) (Cắt)",
-            timeRange: range
+            timeRange: range,
+            fadeInSeconds: fadeInSeconds,
+            fadeOutSeconds: fadeOutSeconds
         )
     }
 
@@ -145,11 +161,13 @@ enum AudioExportService {
         outputURL: URL,
         fileName: String,
         displayTitle: String,
-        timeRange: CMTimeRange?
+        timeRange: CMTimeRange?,
+        fadeInSeconds: Double,
+        fadeOutSeconds: Double
     ) async throws -> ExportedAudioResult {
-        let asset = AVURLAsset(url: sourceURL)
-        let audioTracks = try await asset.loadTracks(withMediaType: .audio)
-        guard !audioTracks.isEmpty else {
+        let sourceAsset = AVURLAsset(url: sourceURL)
+        let audioTracks = try await sourceAsset.loadTracks(withMediaType: .audio)
+        guard let sourceAudioTrack = audioTracks.first else {
             throw AudioExportError.noAudioTrack
         }
 
@@ -157,8 +175,53 @@ enum AudioExportService {
             try? FileManager.default.removeItem(at: outputURL)
         }
 
+        let exportAsset: AVAsset
+        var audioMix: AVMutableAudioMix?
+
+        if let timeRange, (fadeInSeconds > 0 || fadeOutSeconds > 0) {
+            let composition = AVMutableComposition()
+            guard let compTrack = composition.addMutableTrack(
+                withMediaType: .audio,
+                preferredTrackID: kCMPersistentTrackID_Invalid
+            ) else {
+                throw AudioExportError.exportSessionUnavailable
+            }
+            try compTrack.insertTimeRange(timeRange, of: sourceAudioTrack, at: .zero)
+
+            let clipSeconds = CMTimeGetSeconds(timeRange.duration)
+            let clamped = clampFadeDurations(
+                duration: clipSeconds,
+                fadeIn: fadeInSeconds,
+                fadeOut: fadeOutSeconds
+            )
+
+            let params = AVMutableAudioMixInputParameters(track: compTrack)
+            if clamped.fadeIn > 0.05 {
+                let inRange = CMTimeRange(
+                    start: .zero,
+                    duration: CMTime(seconds: clamped.fadeIn, preferredTimescale: 600)
+                )
+                params.setVolumeRamp(fromStartVolume: 0.0, toEndVolume: 1.0, timeRange: inRange)
+            }
+            if clamped.fadeOut > 0.05 {
+                let outStart = CMTime(seconds: max(0, clipSeconds - clamped.fadeOut), preferredTimescale: 600)
+                let outRange = CMTimeRange(
+                    start: outStart,
+                    duration: CMTime(seconds: clamped.fadeOut, preferredTimescale: 600)
+                )
+                params.setVolumeRamp(fromStartVolume: 1.0, toEndVolume: 0.0, timeRange: outRange)
+            }
+
+            let mix = AVMutableAudioMix()
+            mix.inputParameters = [params]
+            audioMix = mix
+            exportAsset = composition
+        } else {
+            exportAsset = sourceAsset
+        }
+
         guard let exportSession = AVAssetExportSession(
-            asset: asset,
+            asset: exportAsset,
             presetName: AVAssetExportPresetAppleM4A
         ) else {
             throw AudioExportError.exportSessionUnavailable
@@ -166,7 +229,9 @@ enum AudioExportService {
 
         exportSession.outputURL = outputURL
         exportSession.outputFileType = .m4a
-        if let timeRange {
+        if let audioMix {
+            exportSession.audioMix = audioMix
+        } else if let timeRange {
             exportSession.timeRange = timeRange
         }
 
@@ -197,7 +262,7 @@ enum AudioExportService {
         )
     }
 
-    private static func sanitizeFileName(_ raw: String) -> String {
+    static func sanitizeFileName(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "TikKit_Audio" }
         let forbidden = CharacterSet(charactersIn: "/:\\?*<>|\"\n\r\t")

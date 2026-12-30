@@ -14,6 +14,7 @@ struct GIFStudioView: View {
     @State private var player: AVPlayer?
     @State private var timeObserver: Any?
     @State private var isLoopingRange = false
+    @State private var playheadTime: Double = 0
     @State private var config = GIFExportConfig()
     @State private var isExporting = false
     @State private var exportProgress: Double = 0
@@ -29,21 +30,31 @@ struct GIFStudioView: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            // Video Preview Player
+            // Video Preview Player with live draggable caption overlay
             if let player {
-                VideoPlayer(player: player)
-                    .frame(height: 280)
+                ZStack {
+                    VideoPlayer(player: player)
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+                    GeometryReader { geo in
+                        DraggableCaptionOverlay(
+                            caption: $config.caption,
+                            containerSize: geo.size
+                        )
+                    }
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .stroke(Color.white.opacity(0.12), lineWidth: 1)
-                    )
+                }
+                .frame(height: 280)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                )
             }
 
-            // Trim Controls
+            // Trim Controls with visual Filmstrip
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Label("Cắt đoạn làm GIF", systemImage: "scissors")
+                    Label("Cắt đoạn làm \(config.outputFormat.rawValue)", systemImage: "scissors")
                         .font(.headline)
                     Spacer()
                     Text(String(format: "%.1fs – %.1fs (%.1fs)", config.startTime, config.endTime, max(0, config.endTime - config.startTime)))
@@ -51,37 +62,21 @@ struct GIFStudioView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                VStack(spacing: 8) {
-                    HStack {
-                        Text("Bắt đầu")
-                            .font(.caption)
-                            .frame(width: 56, alignment: .leading)
-                        Slider(value: Binding(
-                            get: { config.startTime },
-                            set: { newValue in
-                                config.startTime = min(newValue, max(0, config.endTime - 0.3))
-                                seekPlayer(to: config.startTime)
-                            }
-                        ), in: 0...max(0.3, safeDuration - 0.3))
+                FilmstripRangeTrimmerView(
+                    videoURL: videoURL,
+                    duration: safeDuration,
+                    startTime: $config.startTime,
+                    endTime: $config.endTime,
+                    minDuration: 0.3,
+                    maxDuration: config.removeBackground ? 4.0 : 12.0,
+                    playheadTime: isLoopingRange ? playheadTime : nil,
+                    onSeek: { seconds in
+                        isLoopingRange = false
+                        player?.pause()
+                        seekPlayer(to: seconds)
                     }
+                )
 
-                    HStack {
-                        Text("Kết thúc")
-                            .font(.caption)
-                            .frame(width: 56, alignment: .leading)
-                        Slider(value: Binding(
-                            get: { config.endTime },
-                            set: { newValue in
-                                let maxLen = config.removeBackground ? 4.0 : 12.0
-                                let maxEnd = min(safeDuration, config.startTime + maxLen)
-                                config.endTime = max(config.startTime + 0.3, min(newValue, maxEnd))
-                                seekPlayer(to: config.endTime)
-                            }
-                        ), in: 0.3...safeDuration)
-                    }
-                }
-
-                // Quick duration presets
                 HStack(spacing: 8) {
                     Text("Nhanh:")
                         .font(.caption)
@@ -99,7 +94,7 @@ struct GIFStudioView: View {
                     Button {
                         previewSelectedRange()
                     } label: {
-                        Label("Xem đoạn", systemImage: "play.fill")
+                        Label("Xem lặp", systemImage: "repeat")
                             .font(.caption.bold())
                     }
                     .buttonStyle(.borderedProminent)
@@ -109,10 +104,22 @@ struct GIFStudioView: View {
             .padding(14)
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
-            // GIF Settings
+            // GIF / APNG Settings
             VStack(alignment: .leading, spacing: 12) {
-                Label("Tuỳ chỉnh GIF", systemImage: "slider.horizontal.3")
+                Label("Tuỳ chỉnh ảnh động", systemImage: "slider.horizontal.3")
                     .font(.headline)
+
+                HStack {
+                    Text("Định dạng")
+                        .font(.subheadline)
+                    Spacer()
+                    Picker("Format", selection: $config.outputFormat) {
+                        Text("GIF").tag(AnimatedOutputFormat.gif)
+                        Text("APNG Siêu nét").tag(AnimatedOutputFormat.apng)
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: 230)
+                }
 
                 Toggle("Tách nền AI từng frame (Sticker động)", isOn: $config.removeBackground)
                     .font(.subheadline.weight(.semibold))
@@ -161,12 +168,25 @@ struct GIFStudioView: View {
                             }
                         }
 
-                        Text("Tối ưu nhất với đoạn 1–3 giây, 10–12 FPS (tối đa 48 frames để AI tách nền mượt trên iPhone).")
+                        Text("Mẹo: Chọn **APNG Siêu nét** khi tách nền để giữ viền trong suốt 8-bit mượt, không bị răng cưa như GIF 256 màu.")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
                     .padding(10)
                     .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+
+                HStack {
+                    Text("Tỉ lệ cắt")
+                        .font(.subheadline)
+                    Spacer()
+                    Picker("Crop", selection: $config.cropPreset) {
+                        ForEach(MediaCropPreset.allCases) { preset in
+                            Text(preset.rawValue).tag(preset)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: 220)
                 }
 
                 HStack {
@@ -201,6 +221,19 @@ struct GIFStudioView: View {
                 }
 
                 HStack {
+                    Text("Giới hạn")
+                        .font(.subheadline)
+                    Spacer()
+                    Picker("Limit", selection: $config.sizeLimit) {
+                        ForEach(GIFFileSizeLimit.allCases) { limit in
+                            Text(limit.displayName).tag(limit)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: 230)
+                }
+
+                HStack {
                     Text("Tốc độ")
                         .font(.subheadline)
                     Spacer()
@@ -217,16 +250,7 @@ struct GIFStudioView: View {
                 Toggle("Hiệu ứng Boomerang (lặp đi-lùi)", isOn: $config.boomerang)
                     .font(.subheadline)
 
-                HStack(spacing: 8) {
-                    TextField("Thêm chữ meme lên GIF (tuỳ chọn)...", text: $config.captionText)
-                        .textFieldStyle(.roundedBorder)
-                    Picker("Vị trí", selection: $config.captionAtTop) {
-                        Text("Dưới").tag(false)
-                        Text("Trên").tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(width: 110)
-                }
+                MemeCaptionControlsView(caption: $config.caption)
             }
             .padding(14)
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -245,7 +269,7 @@ struct GIFStudioView: View {
                                  : "Đang xuất \(config.outputFormat.rawValue)... \(Int(exportProgress * 100))%")
                         } else {
                             Image(systemName: config.removeBackground ? "wand.and.stars" : "sparkles.rectangle.stack.fill")
-                            Text(config.removeBackground ? "Tạo Sticker động không nền" : "Tạo \(config.outputFormat.rawValue) ngay")
+                            Text(config.removeBackground ? "Tạo Sticker động (\(config.outputFormat.rawValue))" : "Tạo \(config.outputFormat.rawValue) ngay")
                         }
                     }
                     .font(.headline)
@@ -269,12 +293,13 @@ struct GIFStudioView: View {
                     .tint(.accentColor)
             }
 
-            // Exported GIF Preview & Messenger Actions
+            // Exported Preview & Messenger Actions
             if let exportedGIF {
+                let formatLabel = exportedGIF.outputFormat.rawValue
                 VStack(spacing: 12) {
                     HStack {
                         Label(
-                            exportedGIF.hasTransparency ? "Sticker động không nền sẵn sàng" : "GIF đã sẵn sàng",
+                            exportedGIF.hasTransparency ? "Sticker động \(formatLabel) sẵn sàng" : "\(formatLabel) đã sẵn sàng",
                             systemImage: "checkmark.circle.fill"
                         )
                         .font(.headline)
@@ -299,10 +324,15 @@ struct GIFStudioView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                     Button {
-                        MediaExportHelper.copyGIFToPasteboard(exportedGIF.data)
-                        onToast("Đã copy GIF! Mở Messenger/Zalo rồi bấm Dán (Paste)")
+                        if exportedGIF.outputFormat == .apng {
+                            MediaExportHelper.copyStickerPNGToPasteboard(exportedGIF.data)
+                            onToast("Đã copy APNG! Dán vào iMessage / Telegram / Zalo")
+                        } else {
+                            MediaExportHelper.copyGIFToPasteboard(exportedGIF.data)
+                            onToast("Đã copy GIF! Mở Messenger/Zalo rồi bấm Dán (Paste)")
+                        }
                     } label: {
-                        Label("Copy GIF (Dán thẳng vào Messenger)", systemImage: "doc.on.clipboard.fill")
+                        Label("Copy \(formatLabel) (Dán vào chat)", systemImage: "doc.on.clipboard.fill")
                             .font(.headline)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
@@ -324,7 +354,7 @@ struct GIFStudioView: View {
                             Task {
                                 do {
                                     try await MediaExportHelper.saveFileToPhotos(exportedGIF.fileURL)
-                                    onToast("Đã lưu GIF động vào Thư viện ảnh!")
+                                    onToast("Đã lưu \(formatLabel) vào Thư viện ảnh!")
                                 } catch {
                                     onError(error.localizedDescription)
                                 }
@@ -344,7 +374,7 @@ struct GIFStudioView: View {
                     } else {
                         Button {
                             if saveGIFToVault(exportedGIF) {
-                                onToast("Đã lưu GIF vào Kho Meme!")
+                                onToast("Đã lưu \(formatLabel) vào Kho Meme!")
                             }
                         } label: {
                             Label("Lưu vào Kho Meme", systemImage: "tray.and.arrow.down.fill")
@@ -385,12 +415,16 @@ struct GIFStudioView: View {
         player = newPlayer
         config.startTime = 0
         config.endTime = min(safeDuration, 3.0)
+        playheadTime = 0
         seekPlayer(to: 0)
 
         let interval = CMTime(seconds: 0.05, preferredTimescale: 600)
         timeObserver = newPlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { time in
-            guard isLoopingRange else { return }
             let seconds = CMTimeGetSeconds(time)
+            if seconds.isFinite {
+                playheadTime = seconds
+            }
+            guard isLoopingRange else { return }
             if seconds >= config.endTime || seconds < config.startTime - 0.15 {
                 let target = CMTime(seconds: config.startTime, preferredTimescale: 600)
                 newPlayer.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
@@ -408,6 +442,7 @@ struct GIFStudioView: View {
     private func seekPlayer(to seconds: Double) {
         let cm = CMTime(seconds: seconds, preferredTimescale: 600)
         player?.seek(to: cm, toleranceBefore: .zero, toleranceAfter: .zero)
+        playheadTime = seconds
     }
 
     private func previewSelectedRange() {
@@ -465,9 +500,9 @@ struct GIFStudioView: View {
 
     @discardableResult
     private func saveGIFToVault(_ result: GIFExportResult) -> Bool {
-        let title = config.captionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let title = config.caption.trimmedText.isEmpty
             ? (appState.videoTitle.isEmpty ? "GIF TikKit" : appState.videoTitle)
-            : config.captionText
+            : config.caption.trimmedText
         let subtitle: String
         if result.outputFormat == .apng {
             subtitle = result.hasTransparency ? "APNG Sticker động • \(result.frameCount)f" : "APNG • \(result.frameCount)f"

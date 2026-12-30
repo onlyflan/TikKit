@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreImage
 import CoreImage.CIFilterBuiltins
+import CoreVideo
 import Foundation
 import UIKit
 import Vision
@@ -25,13 +26,175 @@ enum StickerBorderColor: String, CaseIterable, Identifiable {
     }
 }
 
+enum MediaCropPreset: String, CaseIterable, Identifiable {
+    case original = "Gốc"
+    case square = "1:1"
+    case fourThree = "4:3"
+    case portrait = "3:4"
+
+    var id: String { rawValue }
+
+    var targetAspectRatio: CGFloat? {
+        switch self {
+        case .original: return nil
+        case .square: return 1.0
+        case .fourThree: return 4.0 / 3.0
+        case .portrait: return 3.0 / 4.0
+        }
+    }
+
+    /// Returns a centered crop rectangle in pixel coordinates for the given image size.
+    func cropRect(for size: CGSize) -> CGRect {
+        guard size.width > 0, size.height > 0, let ratio = targetAspectRatio else {
+            return CGRect(origin: .zero, size: size)
+        }
+        let currentRatio = size.width / size.height
+        if abs(currentRatio - ratio) < 0.005 {
+            return CGRect(origin: .zero, size: size)
+        }
+
+        if currentRatio > ratio {
+            let newWidth = (size.height * ratio).rounded()
+            let originX = ((size.width - newWidth) / 2.0).rounded()
+            return CGRect(x: originX, y: 0, width: newWidth, height: size.height)
+        } else {
+            let newHeight = (size.width / ratio).rounded()
+            let originY = ((size.height - newHeight) / 2.0).rounded()
+            return CGRect(x: 0, y: originY, width: size.width, height: newHeight)
+        }
+    }
+
+    func apply(to cgImage: CGImage) -> CGImage {
+        guard self != .original else { return cgImage }
+        let size = CGSize(width: cgImage.width, height: cgImage.height)
+        let rect = cropRect(for: size)
+        return cgImage.cropping(to: rect) ?? cgImage
+    }
+}
+
+struct MemeCaptionStyle: Equatable {
+    var text: String = ""
+    var color: StickerBorderColor = .white
+    var fontSizeScale: CGFloat = 1.0
+    /// Normalized vertical center position in 0.08...0.92 (top = 0.12, center = 0.50, bottom = 0.88).
+    var verticalPosition: CGFloat = 0.88
+    var hasOutline: Bool = true
+
+    var trimmedText: String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var strokeUIColor: UIColor {
+        color == .black ? .white : .black
+    }
+}
+
+enum MemeCaptionRenderer {
+    static func drawCaption(_ style: MemeCaptionStyle, in size: CGSize) {
+        let text = style.trimmedText
+        guard !text.isEmpty, size.width > 0, size.height > 0 else { return }
+
+        let baseFont = max(18, min(size.width, size.height) * 0.095)
+        let fontSize = baseFont * max(0.7, min(1.5, style.fontSizeScale))
+
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        paragraph.lineBreakMode = .byWordWrapping
+
+        var attributes: [NSAttributedString.Key: Any] = [
+            .font: UIFont.systemFont(ofSize: fontSize, weight: .black),
+            .foregroundColor: style.color.uiColor,
+            .paragraphStyle: paragraph
+        ]
+        if style.hasOutline {
+            attributes[.strokeColor] = style.strokeUIColor
+            attributes[.strokeWidth] = -5.5
+        }
+
+        let horizontalPadding = size.width * 0.055
+        let maxWidth = max(40, size.width - horizontalPadding * 2)
+        let attributed = NSAttributedString(string: text, attributes: attributes)
+        let textBounds = attributed.boundingRect(
+            with: CGSize(width: maxWidth, height: size.height * 0.45),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            context: nil
+        )
+
+        let clampedYRatio = max(0.08, min(0.92, style.verticalPosition))
+        let drawHeight = ceil(textBounds.height) + 6
+        let desiredCenterY = size.height * clampedYRatio
+        let yPos = max(8, min(size.height - drawHeight - 8, desiredCenterY - drawHeight / 2.0))
+
+        let drawRect = CGRect(
+            x: horizontalPadding,
+            y: yPos,
+            width: maxWidth,
+            height: drawHeight
+        )
+        attributed.draw(in: drawRect)
+    }
+
+    static func renderCaption(_ style: MemeCaptionStyle, onto cgImage: CGImage, preserveAlpha: Bool) -> CGImage? {
+        let size = CGSize(width: cgImage.width, height: cgImage.height)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = !preserveAlpha
+
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        let uiImage = renderer.image { _ in
+            UIImage(cgImage: cgImage).draw(in: CGRect(origin: .zero, size: size))
+            drawCaption(style, in: size)
+        }
+        return uiImage.cgImage
+    }
+}
+
+struct DetectedSubjectInstance: Identifiable, Equatable {
+    let id: Int
+    /// Normalized bounding box in top-left image coordinate space (0...1).
+    let normalizedBounds: CGRect
+}
+
+struct SubjectDetectionResult: Equatable {
+    let instances: [DetectedSubjectInstance]
+    let maskWidth: Int
+    let maskHeight: Int
+    let labelMap: [UInt8]
+
+    /// Maps a normalized tap point (top-left coordinates 0...1) to a detected instance ID.
+    func instanceID(atNormalizedPoint point: CGPoint) -> Int? {
+        guard maskWidth > 0, maskHeight > 0,
+              point.x >= 0, point.x <= 1,
+              point.y >= 0, point.y <= 1 else {
+            return nil
+        }
+        let px = min(maskWidth - 1, max(0, Int(point.x * CGFloat(maskWidth))))
+        let py = min(maskHeight - 1, max(0, Int(point.y * CGFloat(maskHeight))))
+        let idx = py * maskWidth + px
+        guard idx >= 0, idx < labelMap.count else { return nil }
+        let label = Int(labelMap[idx])
+        if label > 0, instances.contains(where: { $0.id == label }) {
+            return label
+        }
+
+        // Fallback: hit-test bounding box if user tapped slightly near subject edge.
+        return instances
+            .filter { $0.normalizedBounds.insetBy(dx: -0.02, dy: -0.02).contains(point) }
+            .sorted { ($0.normalizedBounds.width * $0.normalizedBounds.height) < ($1.normalizedBounds.width * $1.normalizedBounds.height) }
+            .first?
+            .id
+    }
+}
+
 struct StickerStyleConfig: Equatable {
     var removeBackground: Bool = true
     var borderWidth: CGFloat = 10
     var borderColor: StickerBorderColor = .white
     var addShadow: Bool = true
-    var captionText: String = ""
-    var captionAtTop: Bool = false
+    var cropPreset: MediaCropPreset = .original
+    /// Empty means keep all detected foreground instances.
+    var selectedInstanceIDs: Set<Int> = []
+    var caption: MemeCaptionStyle = MemeCaptionStyle()
     var canvasSize: CGFloat = 512
 }
 
@@ -113,7 +276,91 @@ enum AIStickerProcessor {
         return CapturedFrameResult(image: image, pngData: pngData, fileURL: outputURL)
     }
 
-    /// Removes background from a single GIF frame while keeping exact canvas extent so animated frames never jump.
+    /// Detects individual foreground instances in the image so users can tap to pick/exclude subjects.
+    static func detectSubjects(
+        in sourceImage: UIImage,
+        cropPreset: MediaCropPreset = .original
+    ) async throws -> SubjectDetectionResult {
+        try await Task.detached(priority: .userInitiated) {
+            let upright = normalizeOrientation(sourceImage)
+            guard let rawCG = upright.cgImage else {
+                return SubjectDetectionResult(instances: [], maskWidth: 0, maskHeight: 0, labelMap: [])
+            }
+            let croppedCG = cropPreset.apply(to: rawCG)
+            let inputCI = CIImage(cgImage: croppedCG)
+            let request = VNGenerateForegroundInstanceMaskRequest()
+            let handler = VNImageRequestHandler(ciImage: inputCI, options: [:])
+            try handler.perform([request])
+
+            guard let observation = request.results?.first,
+                  !observation.allInstances.isEmpty else {
+                return SubjectDetectionResult(instances: [], maskWidth: 0, maskHeight: 0, labelMap: [])
+            }
+
+            let maskBuffer = observation.instanceMask
+            CVPixelBufferLockBaseAddress(maskBuffer, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(maskBuffer, .readOnly) }
+
+            let width = CVPixelBufferGetWidth(maskBuffer)
+            let height = CVPixelBufferGetHeight(maskBuffer)
+            let bytesPerRow = CVPixelBufferGetBytesPerRow(maskBuffer)
+            guard width > 0, height > 0, let baseAddress = CVPixelBufferGetBaseAddress(maskBuffer) else {
+                return SubjectDetectionResult(instances: [], maskWidth: 0, maskHeight: 0, labelMap: [])
+            }
+
+            let srcPtr = baseAddress.assumingMemoryBound(to: UInt8.self)
+            var labelMap = [UInt8](repeating: 0, count: width * height)
+
+            var minXs: [Int: Int] = [:]
+            var maxXs: [Int: Int] = [:]
+            var minYs: [Int: Int] = [:]
+            var maxYs: [Int: Int] = [:]
+
+            let validIDs = Set(observation.allInstances)
+
+            for y in 0..<height {
+                let rowStart = y * bytesPerRow
+                let dstRowStart = y * width
+                for x in 0..<width {
+                    let val = srcPtr[rowStart + x]
+                    labelMap[dstRowStart + x] = val
+                    if val > 0 {
+                        let id = Int(val)
+                        guard validIDs.contains(id) else { continue }
+                        minXs[id] = min(minXs[id] ?? x, x)
+                        maxXs[id] = max(maxXs[id] ?? x, x)
+                        minYs[id] = min(minYs[id] ?? y, y)
+                        maxYs[id] = max(maxYs[id] ?? y, y)
+                    }
+                }
+            }
+
+            let instances: [DetectedSubjectInstance] = observation.allInstances.compactMap { id in
+                guard let minX = minXs[id],
+                      let maxX = maxXs[id],
+                      let minY = minYs[id],
+                      let maxY = maxYs[id] else {
+                    return nil
+                }
+                let rect = CGRect(
+                    x: CGFloat(minX) / CGFloat(width),
+                    y: CGFloat(minY) / CGFloat(height),
+                    width: CGFloat(maxX - minX + 1) / CGFloat(width),
+                    height: CGFloat(maxY - minY + 1) / CGFloat(height)
+                )
+                return DetectedSubjectInstance(id: id, normalizedBounds: rect)
+            }.sorted { $0.id < $1.id }
+
+            return SubjectDetectionResult(
+                instances: instances,
+                maskWidth: width,
+                maskHeight: height,
+                labelMap: labelMap
+            )
+        }.value
+    }
+
+    /// Removes background from a single GIF/APNG frame while keeping exact canvas extent so animated frames never jump.
     static func cutoutFrameForGIF(
         _ sourceCG: CGImage,
         borderWidth: CGFloat,
@@ -183,21 +430,22 @@ enum AIStickerProcessor {
     ) async throws -> GeneratedStickerResult {
         try await Task.detached(priority: .userInitiated) {
             let uprightImage = normalizeOrientation(sourceImage)
-            guard let sourceCG = uprightImage.cgImage else {
+            guard let rawCG = uprightImage.cgImage else {
                 throw StickerProcessorError.renderingFailed
             }
+            let croppedCG = style.cropPreset.apply(to: rawCG)
+            let croppedImage = UIImage(cgImage: croppedCG)
 
             let processedImage: UIImage
             if style.removeBackground {
-                processedImage = try performOnDeviceCutout(sourceCG: sourceCG, style: style)
+                processedImage = try performOnDeviceCutout(sourceCG: croppedCG, style: style)
             } else {
-                processedImage = renderRoundedCardSticker(sourceImage: uprightImage, style: style)
+                processedImage = renderRoundedCardSticker(sourceImage: croppedImage, style: style)
             }
 
             let finalSticker = composeFinalCanvas(
                 stickerImage: processedImage,
-                caption: style.captionText.trimmingCharacters(in: .whitespacesAndNewlines),
-                captionAtTop: style.captionAtTop,
+                caption: style.caption,
                 canvasSize: style.canvasSize
             )
 
@@ -227,8 +475,16 @@ enum AIStickerProcessor {
             throw StickerProcessorError.subjectNotFound
         }
 
+        let targetInstances: IndexSet
+        if style.selectedInstanceIDs.isEmpty {
+            targetInstances = observation.allInstances
+        } else {
+            let intersected = observation.allInstances.intersection(IndexSet(style.selectedInstanceIDs))
+            targetInstances = intersected.isEmpty ? observation.allInstances : intersected
+        }
+
         let maskBuffer = try observation.generateScaledMaskForImage(
-            forInstances: observation.allInstances,
+            forInstances: targetInstances,
             from: handler
         )
         let maskCI = CIImage(cvPixelBuffer: maskBuffer)
@@ -242,7 +498,6 @@ enum AIStickerProcessor {
             throw StickerProcessorError.renderingFailed
         }
 
-        // Expand canvas slightly so dilated outline and drop shadow aren't clipped
         let maxSide = max(inputCI.extent.width, inputCI.extent.height)
         let scaledBorder = (style.borderWidth / 512.0) * maxSide
         let pad = ceil(scaledBorder + (style.addShadow ? maxSide * 0.035 : 4))
@@ -296,7 +551,6 @@ enum AIStickerProcessor {
             throw StickerProcessorError.renderingFailed
         }
 
-        // Tightly crop to non-transparent subject bounding box so sticker fills the 512x512 frame cleanly
         if let croppedCG = cropToOpaqueBounds(renderedCG, padding: 8) {
             return UIImage(cgImage: croppedCG)
         }
@@ -336,8 +590,7 @@ enum AIStickerProcessor {
 
     private static func composeFinalCanvas(
         stickerImage: UIImage,
-        caption: String,
-        captionAtTop: Bool,
+        caption: MemeCaptionStyle,
         canvasSize: CGFloat
     ) -> UIImage {
         let targetSize = CGSize(width: canvasSize, height: canvasSize)
@@ -357,45 +610,11 @@ enum AIStickerProcessor {
 
             let fitRect = aspectFitRect(for: stickerImage.size, in: availableRect)
             stickerImage.draw(in: fitRect)
-
-            guard !caption.isEmpty else { return }
-
-            let fontSize = canvasSize * 0.115
-            let paragraph = NSMutableParagraphStyle()
-            paragraph.alignment = .center
-            paragraph.lineBreakMode = .byWordWrapping
-
-            let attributes: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: fontSize, weight: .black),
-                .foregroundColor: UIColor.white,
-                .strokeColor: UIColor.black,
-                .strokeWidth: -6.0,
-                .paragraphStyle: paragraph
-            ]
-
-            let attributed = NSAttributedString(string: caption, attributes: attributes)
-            let maxWidth = canvasSize - 32
-            let textBounds = attributed.boundingRect(
-                with: CGSize(width: maxWidth, height: canvasSize * 0.42),
-                options: [.usesLineFragmentOrigin, .usesFontLeading],
-                context: nil
-            )
-
-            let yPos: CGFloat = captionAtTop
-                ? 16
-                : max(16, canvasSize - textBounds.height - 16)
-
-            let textRect = CGRect(
-                x: 16,
-                y: yPos,
-                width: maxWidth,
-                height: ceil(textBounds.height) + 6
-            )
-            attributed.draw(in: textRect)
+            MemeCaptionRenderer.drawCaption(caption, in: targetSize)
         }
     }
 
-    private static func normalizeOrientation(_ image: UIImage) -> UIImage {
+    static func normalizeOrientation(_ image: UIImage) -> UIImage {
         if image.imageOrientation == .up, image.cgImage != nil {
             return image
         }
@@ -408,7 +627,6 @@ enum AIStickerProcessor {
         }
     }
 
-    /// Scans alpha channel in a fast RGBA bitmap to tightly crop transparent margins.
     private static func cropToOpaqueBounds(_ cgImage: CGImage, padding: Int) -> CGImage? {
         let width = cgImage.width
         let height = cgImage.height
@@ -439,7 +657,6 @@ enum AIStickerProcessor {
         var maxY = 0
         let alphaThreshold: UInt8 = 12
 
-        // Stride by 2 pixels for speed, then pad safely
         let step = width > 600 ? 2 : 1
         var y = 0
         while y < height {
@@ -474,7 +691,7 @@ enum AIStickerProcessor {
         return cgImage.cropping(to: cropRect)
     }
 
-    private static func aspectFitRect(for source: CGSize, in bounds: CGRect) -> CGRect {
+    static func aspectFitRect(for source: CGSize, in bounds: CGRect) -> CGRect {
         guard source.width > 0, source.height > 0 else { return bounds }
         let scale = min(bounds.width / source.width, bounds.height / source.height)
         let w = source.width * scale
@@ -487,7 +704,7 @@ enum AIStickerProcessor {
         )
     }
 
-    private static func aspectFillRect(for source: CGSize, in bounds: CGRect) -> CGRect {
+    static func aspectFillRect(for source: CGSize, in bounds: CGRect) -> CGRect {
         guard source.width > 0, source.height > 0 else { return bounds }
         let scale = max(bounds.width / source.width, bounds.height / source.height)
         let w = source.width * scale
