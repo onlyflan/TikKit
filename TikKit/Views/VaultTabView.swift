@@ -3,8 +3,8 @@ import SwiftUI
 import UIKit
 
 struct VaultTabView: View {
-    @EnvironmentObject private var appState: AppState
-    @EnvironmentObject private var vaultStore: VaultStore
+    @Environment(AppState.self) private var appState
+    @Environment(VaultStore.self) private var vaultStore
     let onOpenSettings: () -> Void
 
     @State private var selectedFilter: VaultItemKind? = nil

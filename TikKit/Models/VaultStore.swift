@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 enum VaultItemKind: String, Codable, CaseIterable, Identifiable {
     case gif
@@ -38,20 +39,27 @@ struct VaultItem: Codable, Identifiable, Equatable {
 }
 
 @MainActor
-final class VaultStore: ObservableObject {
-    @Published private(set) var items: [VaultItem] = []
+@Observable
+final class VaultStore {
+    private(set) var items: [VaultItem] = []
 
-    static var vaultDirectory: URL {
+    let vaultDirectory: URL
+
+    static var defaultVaultDirectory: URL {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        let dir = docs.appendingPathComponent("TikKitVault", isDirectory: true)
+        return docs.appendingPathComponent("TikKitVault", isDirectory: true)
+    }
+
+    static var vaultDirectory: URL {
+        let dir = defaultVaultDirectory
         if !FileManager.default.fileExists(atPath: dir.path) {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
         return dir
     }
 
-    private static var indexURL: URL {
+    private var indexURL: URL {
         vaultDirectory.appendingPathComponent("index.json")
     }
 
@@ -59,12 +67,17 @@ final class VaultStore: ObservableObject {
         items.reduce(0) { $0 + $1.fileSizeBytes }
     }
 
-    init() {
+    init(baseDirectory: URL? = nil) {
+        let dir = baseDirectory ?? Self.defaultVaultDirectory
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        self.vaultDirectory = dir
         loadIndex()
     }
 
     func fileURL(for item: VaultItem) -> URL {
-        Self.vaultDirectory.appendingPathComponent(item.fileName)
+        vaultDirectory.appendingPathComponent(item.fileName)
     }
 
     @discardableResult
@@ -78,7 +91,7 @@ final class VaultStore: ObservableObject {
         let cleanExt = preferredExtension.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
         let ext = cleanExt.isEmpty ? sourceURL.pathExtension.lowercased() : cleanExt
         let fileName = "\(UUID().uuidString).\(ext.isEmpty ? "bin" : ext)"
-        let destination = Self.vaultDirectory.appendingPathComponent(fileName)
+        let destination = vaultDirectory.appendingPathComponent(fileName)
 
         do {
             if FileManager.default.fileExists(atPath: destination.path) {
@@ -121,7 +134,7 @@ final class VaultStore: ObservableObject {
     }
 
     private func loadIndex() {
-        guard let data = try? Data(contentsOf: Self.indexURL),
+        guard let data = try? Data(contentsOf: indexURL),
               let decoded = try? JSONDecoder().decode([VaultItem].self, from: data) else {
             items = []
             return
@@ -136,6 +149,6 @@ final class VaultStore: ObservableObject {
 
     private func persistIndex() {
         guard let encoded = try? JSONEncoder().encode(items) else { return }
-        try? encoded.write(to: Self.indexURL, options: .atomic)
+        try? encoded.write(to: indexURL, options: .atomic)
     }
 }

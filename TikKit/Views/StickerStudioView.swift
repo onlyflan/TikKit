@@ -7,8 +7,8 @@ struct StickerStudioView: View {
     let onToast: (String) -> Void
     let onError: (String) -> Void
 
-    @EnvironmentObject private var appState: AppState
-    @EnvironmentObject private var vaultStore: VaultStore
+    @Environment(AppState.self) private var appState
+    @Environment(VaultStore.self) private var vaultStore
 
     @State private var selectedTime: Double = 0
     @State private var rawFrameImage: UIImage?

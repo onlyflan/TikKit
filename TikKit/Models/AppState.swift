@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import Observation
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -32,53 +33,94 @@ enum AppTab: Hashable {
 }
 
 @MainActor
-final class AppState: ObservableObject {
-    @Published var selectedTab: AppTab = .home
+@Observable
+final class AppState {
+    var selectedTab: AppTab = .home
 
-    @Published var inputText: String = ""
-    @Published var cleanResult: CleanLinkResult?
-    @Published var history: [CleanLinkResult] = []
+    var inputText: String = ""
+    var cleanResult: CleanLinkResult?
 
-    @Published var videoURL: URL?
-    @Published var videoDuration: Double = 0
-    @Published var videoTitle: String = ""
-    @Published var videoAuthor: String = ""
+    var videoURL: URL?
+    var videoDuration: Double = 0
+    var videoTitle: String = ""
+    var videoAuthor: String = ""
 
-    @Published var slideImageURLs: [URL] = []
-    @Published var isSavingSlides: Bool = false
-    @Published var slideSaveProgress: Double = 0
+    var slideImageURLs: [URL] = []
+    var isSavingSlides: Bool = false
+    var slideSaveProgress: Double = 0
 
-    @Published var stickerSourceImage: UIImage?
-    @Published var stickerSourceLabel: String = ""
+    var stickerSourceImage: UIImage?
+    var stickerSourceLabel: String = ""
 
-    @Published var musicDownloadURL: URL?
-    @Published var musicTitle: String = ""
-    @Published var musicAuthor: String = ""
-    @Published var exportedAudio: ExportedAudioResult?
-    @Published var isExportingAudio: Bool = false
+    var musicDownloadURL: URL?
+    var musicTitle: String = ""
+    var musicAuthor: String = ""
+    var exportedAudio: ExportedAudioResult?
+    var isExportingAudio: Bool = false
 
-    @Published var detectedClipboardURLBanner: Bool = false
+    var detectedClipboardURLBanner: Bool = false
 
-    @Published var isBusy: Bool = false
-    @Published var busyMessage: String = ""
-    @Published var errorMessage: String?
-    @Published var toastMessage: String?
+    var isBusy: Bool = false
+    var busyMessage: String = ""
+    var errorMessage: String?
+    var toastMessage: String?
 
-    @Published var shouldOpenPhotoPicker: Bool = false
+    var shouldOpenPhotoPicker: Bool = false
 
-    @AppStorage("tikkit.autoCopyCleanLink") var autoCopyCleanLink: Bool = true
-    @AppStorage("tikkit.preferHDVideo") var preferHDVideo: Bool = true
-    @AppStorage("tikkit.smartClipboard") var smartClipboardEnabled: Bool = true
-    @AppStorage("tikkit.autoSaveToVault") var autoSaveToVault: Bool = true
-    @AppStorage("tikkit.preferOnDeviceSpeech") var preferOnDeviceSpeech: Bool = true
-    @AppStorage(TikTokVideoResolver.customEndpointDefaultsKey) var customResolverEndpoint: String = ""
+    let historyStore: HistoryStore
 
-    private let historyKey = "tikkit.cleanLinkHistory.v1"
+    @ObservationIgnored
+    private let defaults: UserDefaults
+
+    var autoCopyCleanLink: Bool {
+        didSet { defaults.set(autoCopyCleanLink, forKey: Keys.autoCopyCleanLink) }
+    }
+
+    var preferHDVideo: Bool {
+        didSet { defaults.set(preferHDVideo, forKey: Keys.preferHDVideo) }
+    }
+
+    var smartClipboardEnabled: Bool {
+        didSet { defaults.set(smartClipboardEnabled, forKey: Keys.smartClipboard) }
+    }
+
+    var autoSaveToVault: Bool {
+        didSet { defaults.set(autoSaveToVault, forKey: Keys.autoSaveToVault) }
+    }
+
+    var preferOnDeviceSpeech: Bool {
+        didSet { defaults.set(preferOnDeviceSpeech, forKey: Keys.preferOnDeviceSpeech) }
+    }
+
+    var customResolverEndpoint: String {
+        didSet { defaults.set(customResolverEndpoint, forKey: TikTokVideoResolver.customEndpointDefaultsKey) }
+    }
+
+    private enum Keys {
+        static let autoCopyCleanLink = "tikkit.autoCopyCleanLink"
+        static let preferHDVideo = "tikkit.preferHDVideo"
+        static let smartClipboard = "tikkit.smartClipboard"
+        static let autoSaveToVault = "tikkit.autoSaveToVault"
+        static let preferOnDeviceSpeech = "tikkit.preferOnDeviceSpeech"
+    }
+
+    @ObservationIgnored
     private var toastTask: Task<Void, Never>?
+    @ObservationIgnored
     private var lastHandledPasteboardChangeCount: Int = -1
 
-    init() {
-        loadHistory()
+    init(
+        historyStore: HistoryStore = HistoryStore(),
+        defaults: UserDefaults = .standard
+    ) {
+        self.historyStore = historyStore
+        self.defaults = defaults
+        self.autoCopyCleanLink = defaults.object(forKey: Keys.autoCopyCleanLink) as? Bool ?? true
+        self.preferHDVideo = defaults.object(forKey: Keys.preferHDVideo) as? Bool ?? true
+        self.smartClipboardEnabled = defaults.object(forKey: Keys.smartClipboard) as? Bool ?? true
+        self.autoSaveToVault = defaults.object(forKey: Keys.autoSaveToVault) as? Bool ?? true
+        self.preferOnDeviceSpeech = defaults.object(forKey: Keys.preferOnDeviceSpeech) as? Bool ?? true
+        self.customResolverEndpoint = defaults.string(forKey: TikTokVideoResolver.customEndpointDefaultsKey) ?? ""
     }
 
     func showToast(_ message: String) {
@@ -95,6 +137,14 @@ final class AppState: ObservableObject {
                 }
             }
         }
+    }
+
+    /// Copies text to pasteboard while suppressing the Smart Clipboard self-detection banner.
+    func copyTextToPasteboard(_ text: String, toast: String) {
+        UIPasteboard.general.string = text
+        lastHandledPasteboardChangeCount = UIPasteboard.general.changeCount
+        detectedClipboardURLBanner = false
+        showToast(toast)
     }
 
     /// Detects probable URLs in clipboard without triggering iOS paste permission alert.
@@ -187,12 +237,9 @@ final class AppState: ObservableObject {
         do {
             let cleaned = try await TikTokLinkCleaner.clean(source)
             cleanResult = cleaned
-            appendHistory(cleaned)
+            historyStore.append(cleaned)
             if autoCopyCleanLink {
-                UIPasteboard.general.string = cleaned.cleanURL
-                lastHandledPasteboardChangeCount = UIPasteboard.general.changeCount
-                detectedClipboardURLBanner = false
-                showToast("Đã làm sạch & copy link!")
+                copyTextToPasteboard(cleaned.cleanURL, toast: "Đã làm sạch & copy link!")
             } else {
                 showToast("Đã làm sạch link!")
             }
@@ -215,7 +262,7 @@ final class AppState: ObservableObject {
         do {
             let cleaned = try await TikTokLinkCleaner.clean(source)
             cleanResult = cleaned
-            appendHistory(cleaned)
+            historyStore.append(cleaned)
 
             if autoCopyCleanLink {
                 UIPasteboard.general.string = cleaned.cleanURL
@@ -383,10 +430,7 @@ final class AppState: ObservableObject {
 
     func copyCleanLink() {
         guard let clean = cleanResult?.cleanURL else { return }
-        UIPasteboard.general.string = clean
-        lastHandledPasteboardChangeCount = UIPasteboard.general.changeCount
-        detectedClipboardURLBanner = false
-        showToast("Đã copy link sạch!")
+        copyTextToPasteboard(clean, toast: "Đã copy link sạch!")
     }
 
     func saveLoadedVideoToPhotos() async {
@@ -437,16 +481,6 @@ final class AppState: ObservableObject {
         }
     }
 
-    func deleteHistoryItems(at offsets: IndexSet) {
-        history.remove(atOffsets: offsets)
-        persistHistory()
-    }
-
-    func clearHistory() {
-        history.removeAll()
-        UserDefaults.standard.removeObject(forKey: historyKey)
-    }
-
     func clearTemporaryCache() {
         let tmp = FileManager.default.temporaryDirectory
         if let files = try? FileManager.default.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil) {
@@ -459,28 +493,5 @@ final class AppState: ObservableObject {
         }
         exportedAudio = nil
         showToast("Đã dọn bộ nhớ tạm")
-    }
-
-    private func appendHistory(_ item: CleanLinkResult) {
-        history.removeAll { $0.cleanURL == item.cleanURL }
-        history.insert(item, at: 0)
-        if history.count > 30 {
-            history = Array(history.prefix(30))
-        }
-        persistHistory()
-    }
-
-    private func persistHistory() {
-        if let encoded = try? JSONEncoder().encode(history) {
-            UserDefaults.standard.set(encoded, forKey: historyKey)
-        }
-    }
-
-    private func loadHistory() {
-        guard let data = UserDefaults.standard.data(forKey: historyKey),
-              let decoded = try? JSONDecoder().decode([CleanLinkResult].self, from: data) else {
-            return
-        }
-        history = decoded
     }
 }

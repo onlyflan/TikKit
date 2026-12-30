@@ -2,14 +2,97 @@ name: Build iOS IPA & SideStore Source
 
 on:
   push:
-    branches: [ main, master ]
+    branches: ["**"]
+    branches-ignore: ["sidestore-source"]
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  build-ipa:
+  test-and-verify:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          xcodebuild -version
+          xcode-select -p
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Select available iPhone Simulator
+        id: sim
+        run: |
+          SIM_ID=$(python3 - <<'PYEOF'
+          import json, re, subprocess, sys
+
+          raw = subprocess.check_output(
+              ["xcrun", "simctl", "list", "devices", "available", "-j"],
+              text=True,
+          )
+          data = json.loads(raw)
+          candidates = []
+          for runtime, devices in data.get("devices", {}).items():
+              if "iOS" not in runtime:
+                  continue
+              nums = tuple(int(n) for n in re.findall(r"\d+", runtime))
+              for dev in devices:
+                  if dev.get("isAvailable") and "iPhone" in dev.get("name", ""):
+                      candidates.append((nums, dev["name"], dev["udid"]))
+          if not candidates:
+              sys.exit("No available iPhone Simulator found")
+          candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+          chosen = candidates[0]
+          print(chosen[2])
+          print(f"Selected simulator: {chosen[1]} ({chosen[0]}) -> {chosen[2]}", file=sys.stderr)
+          PYEOF
+          )
+          echo "udid=${SIM_ID}" >> "$GITHUB_OUTPUT"
+
+      - name: Run unit tests (TikKitTests)
+        run: |
+          xcodebuild test \
+            -project TikKit.xcodeproj \
+            -scheme TikKit \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build-sim \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="-"
+
+      - name: Verify unsigned TikKit.app build (with TikKitShare extension)
+        run: |
+          xcodebuild \
+            -project TikKit.xcodeproj \
+            -scheme TikKit \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO \
+            build
+
+          if [ ! -d "build/Build/Products/Release-iphoneos/TikKit.app/PlugIns/TikKitShare.appex" ]; then
+            echo "ERROR: TikKitShare.appex was not embedded inside TikKit.app/PlugIns!"
+            exit 1
+          fi
+
+  release-ipa:
+    needs: test-and-verify
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
     runs-on: macos-15
 
     steps:
@@ -144,6 +227,22 @@ jobs:
           icon_url = f"https://raw.githubusercontent.com/{repo}/main/TikKit/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
           download_url = f"https://github.com/{repo}/releases/download/{release_tag}/{ipa_name}"
 
+          fallback_desc = (
+              f"Tool cá nhân cho TikTok trên iOS (v{app_version}):\n"
+              "• Share Extension ngay trong TikTok: tự xoá mã tracking / thông tin người share.\n"
+              "• Smart Clipboard: tự phát hiện link vừa copy.\n"
+              "• Hỗ trợ bài Slide ảnh (/photo/) không watermark & tải nhạc MP3.\n"
+              "• Tạo GIF động & Sticker động tách nền AI từng frame gửi thẳng Messenger/Zalo/iMessage.\n"
+              "• Tạo Sticker AI 512x512 PNG trong suốt từ frame video hoặc ảnh + chụp frame HD gốc.\n"
+              "• Cắt đoạn MP3 / làm nhạc chuông .m4a, tách lời thoại AI thành văn bản & Kho Meme lưu trữ."
+          )
+          desc_file = os.path.join("metadata", "sidestore-description.txt")
+          if os.path.exists(desc_file):
+              with open(desc_file, "r", encoding="utf-8") as df:
+                  localized_description = df.read().strip().replace("{VERSION}", app_version)
+          else:
+              localized_description = fallback_desc
+
           existing_versions = []
           if os.path.exists(path):
               try:
@@ -163,7 +262,6 @@ jobs:
               "minOSVersion": "17.0"
           }
 
-          # Remove duplicate version+buildVersion if re-run, keep latest 10 releases
           filtered = [
               v for v in existing_versions
               if not (str(v.get("version")) == app_version and str(v.get("buildVersion")) == str(build_num))
@@ -184,7 +282,7 @@ jobs:
                       "bundleIdentifier": "com.personal.tikkit.app",
                       "developerName": owner,
                       "subtitle": "Link sạch TikTok, Tạo GIF & Sticker AI",
-                      "localizedDescription": "Tool cá nhân cho TikTok trên iOS (v1.2.0):\n• Share Extension ngay trong TikTok: tự xoá mã tracking / thông tin người share.\n• Smart Clipboard: tự phát hiện link vừa copy.\n• Hỗ trợ bài Slide ảnh (/photo/) không watermark & tải nhạc MP3.\n• Tạo GIF động & Sticker động tách nền AI từng frame gửi thẳng Messenger/Zalo/iMessage.\n• Tạo Sticker AI 512x512 PNG trong suốt từ frame video hoặc ảnh + chụp frame HD gốc.\n• Cắt đoạn MP3 / làm nhạc chuông .m4a, tách lời thoại AI thành văn bản & Kho Meme lưu trữ.",
+                      "localizedDescription": localized_description,
                       "iconURL": icon_url,
                       "tintColor": "#FE2C55",
                       "category": "utilities",

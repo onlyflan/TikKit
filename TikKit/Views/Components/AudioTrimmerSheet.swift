@@ -8,7 +8,7 @@ struct AudioTrimmerSheet: View {
     let autoSaveToVault: Bool
     let onToast: (String) -> Void
 
-    @EnvironmentObject private var vaultStore: VaultStore
+    @Environment(VaultStore.self) private var vaultStore
     @Environment(\.dismiss) private var dismiss
 
     @State private var duration: Double = 0

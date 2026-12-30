@@ -1,8 +1,8 @@
 import SwiftUI
 
 struct SlideGalleryCard: View {
-    @EnvironmentObject private var appState: AppState
-    @EnvironmentObject private var vaultStore: VaultStore
+    @Environment(AppState.self) private var appState
+    @Environment(VaultStore.self) private var vaultStore
 
     private let columns = [
         GridItem(.flexible(), spacing: 8),
