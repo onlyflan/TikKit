@@ -51,21 +51,22 @@ enum SimpleZipArchive {
 
     static func createZip(from directoryURL: URL, to destinationZipURL: URL) throws {
         let fm = FileManager.default
+        let resolvedDir = directoryURL.resolvingSymlinksInPath().standardizedFileURL
         guard let enumerator = fm.enumerator(
-            at: directoryURL,
+            at: resolvedDir,
             includingPropertiesForKeys: [.isRegularFileKey],
             options: [.skipsHiddenFiles]
         ) else {
             throw ZipArchiveError.ioFailed("Không thể đọc thư mục cần sao lưu.")
         }
 
-        let basePath = directoryURL.standardizedFileURL.path
+        let basePath = resolvedDir.path
         var files: [(relativePath: String, url: URL)] = []
 
         for case let fileURL as URL in enumerator {
             let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey])
             guard values?.isRegularFile == true else { continue }
-            let fullPath = fileURL.standardizedFileURL.path
+            let fullPath = fileURL.resolvingSymlinksInPath().standardizedFileURL.path
             guard fullPath.hasPrefix(basePath + "/") else { continue }
             let relPath = String(fullPath.dropFirst(basePath.count + 1))
             files.append((relativePath: relPath, url: fileURL))
@@ -176,7 +177,8 @@ enum SimpleZipArchive {
         if !fm.fileExists(atPath: destinationDirectory.path) {
             try fm.createDirectory(at: destinationDirectory, withIntermediateDirectories: true)
         }
-        let canonicalRoot = destinationDirectory.resolvingSymlinksInPath().standardizedFileURL.path
+        let resolvedRootURL = destinationDirectory.resolvingSymlinksInPath().standardizedFileURL
+        let canonicalRoot = resolvedRootURL.path
 
         var cursor = cdOffset
         for _ in 0..<entryCount {
@@ -216,7 +218,7 @@ enum SimpleZipArchive {
                 throw ZipArchiveError.pathTraversalDetected(entryName)
             }
 
-            let targetURL = destinationDirectory.appendingPathComponent(entryName)
+            let targetURL = resolvedRootURL.appendingPathComponent(entryName)
             let canonicalTarget = targetURL.standardizedFileURL.path
             guard canonicalTarget == canonicalRoot || canonicalTarget.hasPrefix(canonicalRoot + "/") else {
                 throw ZipArchiveError.pathTraversalDetected(entryName)

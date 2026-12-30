@@ -71,12 +71,13 @@ final class VaultBackupAndZipTests: XCTestCase {
 
     func testRawDeflateDecompression() throws {
         let original = Data(repeating: 0x41, count: 2048) + Data("TikKit ZIP DEFLATE Test 12345!".utf8)
-        var encoded = Data(count: original.count + 256)
+        let capacity = original.count + 256
+        var encoded = Data(count: capacity)
         let encodedCount = encoded.withUnsafeMutableBytes { dstPtr -> Int in
             guard let dst = dstPtr.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return 0 }
             return original.withUnsafeBytes { srcPtr -> Int in
                 guard let src = srcPtr.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return 0 }
-                return compression_encode_buffer(dst, encoded.count, src, original.count, nil, COMPRESSION_ZLIB)
+                return compression_encode_buffer(dst, capacity, src, original.count, nil, COMPRESSION_ZLIB)
             }
         }
         XCTAssertGreaterThan(encodedCount, 0)
