@@ -22,11 +22,16 @@ struct TikKitApp: App {
                 .onOpenURL { url in
                     appState.handleIncomingDeepLink(url)
                 }
+                .onReceive(NotificationCenter.default.publisher(for: .tikkitShortcutCommand)) { _ in
+                    appState.consumePendingShortcutCommand()
+                }
                 .onAppear {
+                    appState.consumePendingShortcutCommand()
                     appState.checkClipboardForSmartBanner()
                 }
                 .onChange(of: scenePhase) { _, newPhase in
                     if newPhase == .active {
+                        appState.consumePendingShortcutCommand()
                         appState.checkClipboardForSmartBanner()
                     }
                 }

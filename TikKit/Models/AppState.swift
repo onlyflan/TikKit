@@ -219,6 +219,18 @@ final class AppState {
             return
         }
 
+        if host == "import-image" {
+            markPasteboardHandled()
+            let pngData = UIPasteboard.general.data(forPasteboardType: UTType.png.identifier)
+            if let image = pngData.flatMap({ UIImage(data: $0) }) ?? UIPasteboard.general.image {
+                setDirectStickerImage(image, label: "Ảnh vừa chia sẻ")
+                showToast("Đã nạp ảnh từ Share Extension vào Sticker AI!")
+            } else {
+                errorMessage = "Không tìm thấy ảnh vừa chia sẻ trong Clipboard."
+            }
+            return
+        }
+
         if host == "import",
            let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
            let rawTarget = components.queryItems?.first(where: { $0.name == "url" })?.value,
@@ -226,6 +238,18 @@ final class AppState {
             selectedTab = .home
             inputText = rawTarget
             startCleanAndLoadVideo(rawInput: rawTarget)
+        }
+    }
+
+    func consumePendingShortcutCommand() {
+        guard let command = ShortcutCommandBridge.shared.consume() else { return }
+        selectedTab = .home
+        switch command {
+        case .importURL(let rawURL):
+            inputText = rawURL
+            startCleanAndLoadVideo(rawInput: rawURL)
+        case .pasteAndProcess:
+            pasteFromClipboardAndProcess()
         }
     }
 
