@@ -55,6 +55,7 @@ private enum SharePayload {
     case loading
     case cleanedLink(CleanLinkResult)
     case sharedMovie
+    case sharedImage(UIImage)
     case error(String)
 }
 
@@ -163,6 +164,43 @@ private struct ShareExtensionRootView: View {
                     }
                     Spacer()
 
+                case .sharedImage(let image):
+                    VStack(spacing: 14) {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxHeight: 220)
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                        Text("Sẵn sàng tách nền Sticker AI")
+                            .font(.headline)
+                        Text("TikKit sẽ mở ảnh này trong tab Sticker AI để tách nền & thêm viền trực tiếp trên iPhone.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+
+                        Button {
+                            if let pngData = image.pngData() {
+                                UIPasteboard.general.setData(pngData, forPasteboardType: UTType.png.identifier)
+                            } else {
+                                UIPasteboard.general.image = image
+                            }
+                            if let url = URL(string: "tikkit://import-image") {
+                                onOpenURL(url)
+                            }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                                onDismiss()
+                            }
+                        } label: {
+                            Label("Tách nền Sticker AI trong TikKit", systemImage: "wand.and.stars")
+                                .font(.headline)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    Spacer()
+
                 case .error(let msg):
                     Spacer()
                     VStack(spacing: 10) {
@@ -223,7 +261,15 @@ private struct ShareExtensionRootView: View {
             return
         }
 
-        payload = .error("Không tìm thấy link TikTok hoặc video trong nội dung chia sẻ.")
+        // 4. Check image attachment (shared from Photos / Safari)
+        for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+            if let image = await loadImage(from: provider, typeIdentifier: UTType.image.identifier) {
+                payload = .sharedImage(downscaleIfNeeded(image, maxDimension: 1600))
+                return
+            }
+        }
+
+        payload = .error("Không tìm thấy link, video hoặc ảnh trong nội dung chia sẻ.")
     }
 
     private func cleanAndDisplay(_ rawText: String) async {
@@ -232,6 +278,39 @@ private struct ShareExtensionRootView: View {
             payload = .cleanedLink(cleaned)
         } catch {
             payload = .error(error.localizedDescription)
+        }
+    }
+
+    private func loadImage(from provider: NSItemProvider, typeIdentifier: String) async -> UIImage? {
+        await withCheckedContinuation { continuation in
+            provider.loadItem(forTypeIdentifier: typeIdentifier, options: nil) { item, _ in
+                if let image = item as? UIImage {
+                    continuation.resume(returning: image)
+                } else if let url = item as? URL, let data = try? Data(contentsOf: url), let image = UIImage(data: data) {
+                    continuation.resume(returning: image)
+                } else if let data = item as? Data, let image = UIImage(data: data) {
+                    continuation.resume(returning: image)
+                } else {
+                    continuation.resume(returning: nil)
+                }
+            }
+        }
+    }
+
+    private func downscaleIfNeeded(_ image: UIImage, maxDimension: CGFloat) -> UIImage {
+        let maxSide = max(image.size.width, image.size.height)
+        guard maxSide > maxDimension, maxSide > 0 else { return image }
+        let scale = maxDimension / maxSide
+        let targetSize = CGSize(
+            width: (image.size.width * scale).rounded(),
+            height: (image.size.height * scale).rounded()
+        )
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
+        return renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: targetSize))
         }
     }
 

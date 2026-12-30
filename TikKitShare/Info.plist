@@ -22,7 +22,7 @@
     <string>$(CURRENT_PROJECT_VERSION)</string>
     <key>NSAppTransportSecurity</key>
     <dict>
-        <key>NSAllowsArbitraryLoads</key>
+        <key>NSAllowsLocalNetworking</key>
         <true/>
     </dict>
     <key>NSExtension</key>
@@ -36,6 +36,8 @@
                 <key>NSExtensionActivationSupportsText</key>
                 <true/>
                 <key>NSExtensionActivationSupportsMovieWithMaxCount</key>
+                <integer>1</integer>
+                <key>NSExtensionActivationSupportsImageWithMaxCount</key>
                 <integer>1</integer>
             </dict>
         </dict>

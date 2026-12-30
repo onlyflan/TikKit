@@ -1,0 +1,7 @@
+Tool cá nhân cho TikTok & mạng xã hội trên iOS (v{VERSION}):
+• Lọc link sạch đa nền tảng (TikTok/Douyin, Instagram, YouTube, X, Threads, Facebook) + hỗ trợ Cobalt v10+ (API Key lưu Keychain) tự fallback về TikWM.
+• Smart Clipboard, Share Extension nhận cả Link/Video/Ảnh & Phím tắt Apple Shortcuts (Action Button / Back Tap).
+• Studio Pro: Filmstrip timeline kéo chọn frame chính xác, Audio Waveform + Fade-in/out làm nhạc chuông, tách nền AI chọn riêng từng chủ thể (Vision), Crop tỉ lệ & chữ meme kéo thả.
+• Xuất GIF / APNG siêu nét (streaming tiết kiệm RAM, tự nén giới hạn MB, có nút Huỷ), hỗ trợ Slide ảnh (/photo/) kèm Lightbox & ghép Slideshow MP4/GIF có nhạc nền.
+• Kho Meme Pro: Yêu thích, đổi tên, gắn thẻ (Tags), tải thumbnail mượt & Sao lưu/Khôi phục toàn bộ ra file .zip (giữ nguyên dữ liệu khi cài lại qua SideStore).
+• Giữ đúng 2 App IDs gọn gàng cho tài khoản Apple miễn phí.

@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import Observation
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -32,53 +33,107 @@ enum AppTab: Hashable {
 }
 
 @MainActor
-final class AppState: ObservableObject {
-    @Published var selectedTab: AppTab = .home
+@Observable
+final class AppState {
+    var selectedTab: AppTab = .home
 
-    @Published var inputText: String = ""
-    @Published var cleanResult: CleanLinkResult?
-    @Published var history: [CleanLinkResult] = []
+    var inputText: String = ""
+    var cleanResult: CleanLinkResult?
 
-    @Published var videoURL: URL?
-    @Published var videoDuration: Double = 0
-    @Published var videoTitle: String = ""
-    @Published var videoAuthor: String = ""
+    var videoURL: URL?
+    var videoDuration: Double = 0
+    var videoTitle: String = ""
+    var videoAuthor: String = ""
 
-    @Published var slideImageURLs: [URL] = []
-    @Published var isSavingSlides: Bool = false
-    @Published var slideSaveProgress: Double = 0
+    var slideImageURLs: [URL] = []
+    var isSavingSlides: Bool = false
+    var slideSaveProgress: Double = 0
 
-    @Published var stickerSourceImage: UIImage?
-    @Published var stickerSourceLabel: String = ""
+    var stickerSourceImage: UIImage?
+    var stickerSourceLabel: String = ""
 
-    @Published var musicDownloadURL: URL?
-    @Published var musicTitle: String = ""
-    @Published var musicAuthor: String = ""
-    @Published var exportedAudio: ExportedAudioResult?
-    @Published var isExportingAudio: Bool = false
+    var musicDownloadURL: URL?
+    var musicTitle: String = ""
+    var musicAuthor: String = ""
+    var exportedAudio: ExportedAudioResult?
+    var isExportingAudio: Bool = false
 
-    @Published var detectedClipboardURLBanner: Bool = false
+    var detectedClipboardURLBanner: Bool = false
 
-    @Published var isBusy: Bool = false
-    @Published var busyMessage: String = ""
-    @Published var errorMessage: String?
-    @Published var toastMessage: String?
+    var isBusy: Bool = false
+    var busyMessage: String = ""
+    var downloadProgress: Double?
+    var errorMessage: String?
+    var toastMessage: String?
 
-    @Published var shouldOpenPhotoPicker: Bool = false
+    var shouldOpenPhotoPicker: Bool = false
 
-    @AppStorage("tikkit.autoCopyCleanLink") var autoCopyCleanLink: Bool = true
-    @AppStorage("tikkit.preferHDVideo") var preferHDVideo: Bool = true
-    @AppStorage("tikkit.smartClipboard") var smartClipboardEnabled: Bool = true
-    @AppStorage("tikkit.autoSaveToVault") var autoSaveToVault: Bool = true
-    @AppStorage("tikkit.preferOnDeviceSpeech") var preferOnDeviceSpeech: Bool = true
-    @AppStorage(TikTokVideoResolver.customEndpointDefaultsKey) var customResolverEndpoint: String = ""
+    let historyStore: HistoryStore
 
-    private let historyKey = "tikkit.cleanLinkHistory.v1"
+    @ObservationIgnored
+    private let defaults: UserDefaults
+
+    var autoCopyCleanLink: Bool {
+        didSet { defaults.set(autoCopyCleanLink, forKey: Keys.autoCopyCleanLink) }
+    }
+
+    var preferHDVideo: Bool {
+        didSet { defaults.set(preferHDVideo, forKey: Keys.preferHDVideo) }
+    }
+
+    var smartClipboardEnabled: Bool {
+        didSet { defaults.set(smartClipboardEnabled, forKey: Keys.smartClipboard) }
+    }
+
+    var autoSaveToVault: Bool {
+        didSet { defaults.set(autoSaveToVault, forKey: Keys.autoSaveToVault) }
+    }
+
+    var preferOnDeviceSpeech: Bool {
+        didSet { defaults.set(preferOnDeviceSpeech, forKey: Keys.preferOnDeviceSpeech) }
+    }
+
+    var customResolverEndpoint: String {
+        didSet { defaults.set(customResolverEndpoint, forKey: TikTokVideoResolver.customEndpointDefaultsKey) }
+    }
+
+    var enableFallbackResolver: Bool {
+        didSet { defaults.set(enableFallbackResolver, forKey: TikTokVideoResolver.enableFallbackDefaultsKey) }
+    }
+
+    var cobaltAPIKey: String {
+        didSet { KeychainHelper.save(cobaltAPIKey, account: TikTokVideoResolver.customAPIKeyAccount) }
+    }
+
+    private enum Keys {
+        static let autoCopyCleanLink = "tikkit.autoCopyCleanLink"
+        static let preferHDVideo = "tikkit.preferHDVideo"
+        static let smartClipboard = "tikkit.smartClipboard"
+        static let autoSaveToVault = "tikkit.autoSaveToVault"
+        static let preferOnDeviceSpeech = "tikkit.preferOnDeviceSpeech"
+    }
+
+    @ObservationIgnored
     private var toastTask: Task<Void, Never>?
+    @ObservationIgnored
+    private var activeLoadTask: Task<Void, Never>?
+    @ObservationIgnored
     private var lastHandledPasteboardChangeCount: Int = -1
 
-    init() {
-        loadHistory()
+    init(
+        historyStore: HistoryStore? = nil,
+        defaults: UserDefaults = .standard
+    ) {
+        self.historyStore = historyStore ?? HistoryStore(defaults: defaults)
+        self.defaults = defaults
+        self.autoCopyCleanLink = defaults.object(forKey: Keys.autoCopyCleanLink) as? Bool ?? true
+        self.preferHDVideo = defaults.object(forKey: Keys.preferHDVideo) as? Bool ?? true
+        self.smartClipboardEnabled = defaults.object(forKey: Keys.smartClipboard) as? Bool ?? true
+        self.autoSaveToVault = defaults.object(forKey: Keys.autoSaveToVault) as? Bool ?? true
+        self.preferOnDeviceSpeech = defaults.object(forKey: Keys.preferOnDeviceSpeech) as? Bool ?? true
+        self.customResolverEndpoint = defaults.string(forKey: TikTokVideoResolver.customEndpointDefaultsKey) ?? ""
+        self.enableFallbackResolver = defaults.object(forKey: TikTokVideoResolver.enableFallbackDefaultsKey) as? Bool ?? true
+        self.cobaltAPIKey = KeychainHelper.read(account: TikTokVideoResolver.customAPIKeyAccount) ?? ""
     }
 
     func showToast(_ message: String) {
@@ -95,6 +150,28 @@ final class AppState: ObservableObject {
                 }
             }
         }
+    }
+
+    /// Copies text to pasteboard while suppressing the Smart Clipboard self-detection banner.
+    func copyTextToPasteboard(_ text: String, toast: String) {
+        UIPasteboard.general.string = text
+        lastHandledPasteboardChangeCount = UIPasteboard.general.changeCount
+        detectedClipboardURLBanner = false
+        showToast(toast)
+    }
+
+    func markPasteboardHandled() {
+        lastHandledPasteboardChangeCount = UIPasteboard.general.changeCount
+        detectedClipboardURLBanner = false
+    }
+
+    func cancelActiveLoad() {
+        activeLoadTask?.cancel()
+        activeLoadTask = nil
+        isBusy = false
+        busyMessage = ""
+        downloadProgress = nil
+        showToast("Đã huỷ tác vụ đang chạy")
     }
 
     /// Detects probable URLs in clipboard without triggering iOS paste permission alert.
@@ -142,15 +219,37 @@ final class AppState: ObservableObject {
             return
         }
 
+        if host == "import-image" {
+            markPasteboardHandled()
+            let pngData = UIPasteboard.general.data(forPasteboardType: UTType.png.identifier)
+            if let image = pngData.flatMap({ UIImage(data: $0) }) ?? UIPasteboard.general.image {
+                setDirectStickerImage(image, label: "Ảnh vừa chia sẻ")
+                showToast("Đã nạp ảnh từ Share Extension vào Sticker AI!")
+            } else {
+                errorMessage = "Không tìm thấy ảnh vừa chia sẻ trong Clipboard."
+            }
+            return
+        }
+
         if host == "import",
            let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
            let rawTarget = components.queryItems?.first(where: { $0.name == "url" })?.value,
            !rawTarget.isEmpty {
             selectedTab = .home
             inputText = rawTarget
-            Task {
-                await cleanAndLoadVideo(rawInput: rawTarget)
-            }
+            startCleanAndLoadVideo(rawInput: rawTarget)
+        }
+    }
+
+    func consumePendingShortcutCommand() {
+        guard let command = ShortcutCommandBridge.shared.consume() else { return }
+        selectedTab = .home
+        switch command {
+        case .importURL(let rawURL):
+            inputText = rawURL
+            startCleanAndLoadVideo(rawInput: rawURL)
+        case .pasteAndProcess:
+            pasteFromClipboardAndProcess()
         }
     }
 
@@ -164,20 +263,26 @@ final class AppState: ObservableObject {
             return
         }
         inputText = pasted
-        Task {
-            await cleanAndLoadVideo(rawInput: pasted)
+        startCleanAndLoadVideo(rawInput: pasted)
+    }
+
+    func startCleanAndLoadVideo(rawInput: String? = nil) {
+        activeLoadTask?.cancel()
+        activeLoadTask = Task { [weak self] in
+            await self?.cleanAndLoadVideo(rawInput: rawInput)
         }
     }
 
     func cleanOnly(rawInput: String? = nil) async {
         let source = rawInput ?? inputText
         guard !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            errorMessage = "Hãy dán link TikTok trước nhé."
+            errorMessage = "Hãy dán link trước nhé."
             return
         }
 
         errorMessage = nil
         isBusy = true
+        downloadProgress = nil
         busyMessage = "Đang làm sạch link..."
         defer {
             isBusy = false
@@ -187,15 +292,14 @@ final class AppState: ObservableObject {
         do {
             let cleaned = try await TikTokLinkCleaner.clean(source)
             cleanResult = cleaned
-            appendHistory(cleaned)
+            historyStore.append(cleaned)
             if autoCopyCleanLink {
-                UIPasteboard.general.string = cleaned.cleanURL
-                lastHandledPasteboardChangeCount = UIPasteboard.general.changeCount
-                detectedClipboardURLBanner = false
-                showToast("Đã làm sạch & copy link!")
+                copyTextToPasteboard(cleaned.cleanURL, toast: "Đã làm sạch & copy link!")
             } else {
                 showToast("Đã làm sạch link!")
             }
+        } catch is CancellationError {
+            return
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -204,18 +308,20 @@ final class AppState: ObservableObject {
     func cleanAndLoadVideo(rawInput: String? = nil) async {
         let source = rawInput ?? inputText
         guard !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            errorMessage = "Hãy dán link TikTok trước nhé."
+            errorMessage = "Hãy dán link trước nhé."
             return
         }
 
         errorMessage = nil
         isBusy = true
+        downloadProgress = nil
         busyMessage = "Đang làm sạch link..."
 
         do {
             let cleaned = try await TikTokLinkCleaner.clean(source)
+            try Task.checkCancellation()
             cleanResult = cleaned
-            appendHistory(cleaned)
+            historyStore.append(cleaned)
 
             if autoCopyCleanLink {
                 UIPasteboard.general.string = cleaned.cleanURL
@@ -223,18 +329,30 @@ final class AppState: ObservableObject {
                 detectedClipboardURLBanner = false
             }
 
-            guard let urlObj = URL(string: cleaned.cleanURL), TikTokLinkCleaner.isTikTokURL(urlObj) else {
+            guard let urlObj = URL(string: cleaned.cleanURL),
+                  TikTokLinkCleaner.supportsMediaDownload(urlObj) else {
                 isBusy = false
                 busyMessage = ""
-                showToast("Đã làm sạch link!")
+                showToast("Đã làm sạch link \(cleaned.platform.displayName)!")
                 return
             }
 
-            busyMessage = "Đang lấy nội dung TikTok..."
+            let isTikTok = TikTokLinkCleaner.isTikTokURL(urlObj)
+            let hasCustomEndpoint = !customResolverEndpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if !isTikTok && !hasCustomEndpoint {
+                isBusy = false
+                busyMessage = ""
+                showToast("Đã làm sạch link \(cleaned.platform.displayName)!")
+                errorMessage = VideoResolverError.requiresCustomResolver(cleaned.platform.displayName).errorDescription
+                return
+            }
+
+            busyMessage = "Đang lấy nội dung \(cleaned.platform.displayName)..."
             let resolved = try await TikTokVideoResolver.resolveMedia(
                 from: cleaned.cleanURL,
                 preferHD: preferHDVideo
             )
+            try Task.checkCancellation()
 
             if resolved.isPhotoSlideshow {
                 videoURL = nil
@@ -251,12 +369,21 @@ final class AppState: ObservableObject {
 
                 isBusy = false
                 busyMessage = ""
+                downloadProgress = nil
                 showToast("Đã tìm thấy \(resolved.imageURLs.count) ảnh slide!")
                 return
             }
 
             busyMessage = "Đang tải video về máy..."
-            let localURL = try await TikTokVideoResolver.downloadVideo(from: resolved)
+            downloadProgress = 0
+            let localURL = try await TikTokVideoResolver.downloadVideo(from: resolved) { [weak self] progress in
+                Task { @MainActor in
+                    self?.downloadProgress = progress
+                    let pct = Int(progress * 100)
+                    self?.busyMessage = "Đang tải video... \(pct)%"
+                }
+            }
+            try Task.checkCancellation()
             await loadLocalVideo(
                 url: localURL,
                 title: resolved.title,
@@ -268,10 +395,19 @@ final class AppState: ObservableObject {
 
             isBusy = false
             busyMessage = ""
+            downloadProgress = nil
+            activeLoadTask = nil
             showToast(autoCopyCleanLink ? "Đã copy link sạch & tải xong video!" : "Tải xong video!")
+        } catch is CancellationError {
+            isBusy = false
+            busyMessage = ""
+            downloadProgress = nil
+            activeLoadTask = nil
         } catch {
             isBusy = false
             busyMessage = ""
+            downloadProgress = nil
+            activeLoadTask = nil
             errorMessage = error.localizedDescription
         }
     }
@@ -383,10 +519,7 @@ final class AppState: ObservableObject {
 
     func copyCleanLink() {
         guard let clean = cleanResult?.cleanURL else { return }
-        UIPasteboard.general.string = clean
-        lastHandledPasteboardChangeCount = UIPasteboard.general.changeCount
-        detectedClipboardURLBanner = false
-        showToast("Đã copy link sạch!")
+        copyTextToPasteboard(clean, toast: "Đã copy link sạch!")
     }
 
     func saveLoadedVideoToPhotos() async {
@@ -401,7 +534,7 @@ final class AppState: ObservableObject {
 
     func prepareAudioDownload(vaultStore: VaultStore? = nil) async {
         guard videoURL != nil || musicDownloadURL != nil else {
-            errorMessage = "Chưa có video hoặc link TikTok để tải MP3."
+            errorMessage = "Chưa có video hoặc link để tải MP3."
             return
         }
 
@@ -437,17 +570,9 @@ final class AppState: ObservableObject {
         }
     }
 
-    func deleteHistoryItems(at offsets: IndexSet) {
-        history.remove(atOffsets: offsets)
-        persistHistory()
-    }
-
-    func clearHistory() {
-        history.removeAll()
-        UserDefaults.standard.removeObject(forKey: historyKey)
-    }
-
     func clearTemporaryCache() {
+        activeLoadTask?.cancel()
+        activeLoadTask = nil
         let tmp = FileManager.default.temporaryDirectory
         if let files = try? FileManager.default.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil) {
             for file in files {
@@ -457,30 +582,18 @@ final class AppState: ObservableObject {
                 }
             }
         }
+        // Clear references to deleted temp media so GIF/Sticker studios don't read missing files.
+        videoURL = nil
+        videoDuration = 0
+        videoTitle = ""
+        videoAuthor = ""
+        musicDownloadURL = nil
+        musicTitle = ""
+        musicAuthor = ""
         exportedAudio = nil
+        slideImageURLs = []
+        downloadProgress = nil
+        ThumbnailCache.shared.clearAll()
         showToast("Đã dọn bộ nhớ tạm")
-    }
-
-    private func appendHistory(_ item: CleanLinkResult) {
-        history.removeAll { $0.cleanURL == item.cleanURL }
-        history.insert(item, at: 0)
-        if history.count > 30 {
-            history = Array(history.prefix(30))
-        }
-        persistHistory()
-    }
-
-    private func persistHistory() {
-        if let encoded = try? JSONEncoder().encode(history) {
-            UserDefaults.standard.set(encoded, forKey: historyKey)
-        }
-    }
-
-    private func loadHistory() {
-        guard let data = UserDefaults.standard.data(forKey: historyKey),
-              let decoded = try? JSONDecoder().decode([CleanLinkResult].self, from: data) else {
-            return
-        }
-        history = decoded
     }
 }

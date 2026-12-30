@@ -1,6 +1,6 @@
-# TikKit — Tool TikTok cá nhân cho iOS (Link sạch, GIF, Sticker AI & Kho Meme)
+# TikKit — Tool TikTok & Media cá nhân cho iOS (Link sạch, GIF/APNG, Sticker AI & Kho Meme)
 
-Ứng dụng iOS native (SwiftUI, iOS 17+) dùng cá nhân — tích hợp **Share Extension** chạy trực tiếp từ nút *Chia sẻ* trong app TikTok, tự động đóng gói file `.ipa` qua **GitHub Actions (macOS)** và hỗ trợ **tự cập nhật 1 chạm ngay trong SideStore / AltStore** mà không cần máy Mac hay cắm lại máy tính.
+Ứng dụng iOS native (SwiftUI, `@Observable`, iOS 17+) dùng cá nhân — thuần Apple frameworks (không dùng thư viện bên thứ ba), tích hợp **Share Extension** nhận trực tiếp Link/Video/Ảnh, hỗ trợ **Apple Shortcuts (App Intents)**, tự động chạy **Unit Tests**, đóng gói `.ipa` qua **GitHub Actions (macOS)** và **tự cập nhật 1 chạm trong SideStore / AltStore**.
 
 ---
 
@@ -19,36 +19,63 @@ Chỉ cần thêm nguồn (Source) **1 lần duy nhất**, sau này mỗi khi c�
 ### Các bước cài lần đầu bằng SideStore
 1. Cài **SideStore** lên iPhone 1 lần duy nhất (theo hướng dẫn tại `sidestore.io`).
 2. Mở **SideStore** → tab **Sources** → bấm **`+`** → dán link `apps.json` ở trên → **Add Source**.
-3. Chọn **TikKit** → bấm **FREE / Install** → **nhớ chọn "Keep App Extensions"** để hiện nút **TikKit** trong menu *Chia sẻ* của app TikTok!
+3. Chọn **TikKit** → bấm **FREE / Install** → **nhớ chọn "Keep App Extensions"** để hiện nút **TikKit** trong menu *Chia sẻ* của TikTok / Photos / Safari.
 4. Vào **Cài đặt iPhone → Cài đặt chung → Quản lý VPN & Thiết bị** → Tin cậy tài khoản Apple ID của bạn.
 
----
-
-## Tính năng chính (v1.2.0 — 5 Tab)
-
-1. **Link & Tải (Tab 1)**
-   - **Smart Clipboard:** Mở app sau khi copy link TikTok sẽ tự hiện banner 1 chạm xử lý (không hiện cảnh báo quyền dán phiền phức).
-   - **Share Extension trong TikTok:** Tự phân giải link rút gọn (`vt.tiktok.com`, `vm.tiktok.com`, `/t/...`) và xoá sạch mã tracking / thông tin người share.
-   - **Hỗ trợ TikTok Slide ảnh (`/photo/`):** Xem lưới ảnh gốc không watermark, lưu hàng loạt tất cả ảnh về Photos, tải nhạc MP3 nền hoặc gửi thẳng từng ảnh vào **Sticker AI**.
-   - **Tải MP4 & MP3:** Tải thẳng MP3 gốc từ TikTok hoặc tự trích `.m4a` offline từ video trong máy.
-   - **Cắt đoạn MP3 / Làm nhạc chuông:** Chọn đoạn `15s`, `30s (Nhạc chuông)` hoặc tuỳ ý, nghe thử và xuất `.m4a` gửi sang **GarageBand** đặt nhạc chuông iPhone.
-   - **Tách lời thoại AI (Speech-to-Text):** Chuyển tiếng nói trong video (Tiếng Việt / English) thành văn bản ngay trong app để copy/chia sẻ.
-2. **Tạo GIF & Sticker động không nền (Tab 2)**
-   - Cắt đoạn, tuỳ chỉnh FPS, độ nét, tốc độ, **Boomerang**, thêm **chữ meme**.
-   - **Animated Cutout GIF:** Bật tách nền AI từng frame (Apple `Vision`) kèm viền sticker màu để tạo **GIF nhân vật động không nền** gửi thẳng Messenger / Zalo / Telegram / iMessage.
-3. **Sticker AI & Chụp ảnh HD (Tab 3)**
-   - Hỗ trợ chọn frame chính xác từng khung hình (`-1 frame / +1 frame`) từ video **hoặc** chọn thẳng ảnh từ Thư viện / TikTok Slide.
-   - Tách nền **100% trên iPhone** bằng Apple `Vision` (`VNGenerateForegroundInstanceMaskRequest`, iOS 17+), tuỳ chỉnh viền, đổ bóng, chữ meme, xuất chuẩn **512×512 PNG trong suốt**.
-   - **Chụp ảnh gốc HD:** Lưu nguyên khung hình độ phân giải gốc (không nén) về Photos.
-4. **Kho Meme (Tab 4)**
-   - Lưu trữ bền vững toàn bộ **GIF, Sticker, Ảnh HD và Âm thanh** đã tạo ngay trên iPhone, kèm bộ lọc theo loại & tìm kiếm.
-   - 1 chạm **Copy lại** để dán gửi Messenger mọi lúc, xem GIF động toàn màn hình, nghe lại nhạc hoặc đưa ảnh HD sang tách nền Sticker AI.
-5. **Lịch sử & Cài đặt (Tab 5)**
-   - Quản lý các link sạch đã lọc (vuốt để xoá), bật/tắt Smart Clipboard, tự lưu Kho Meme, nhận diện giọng nói offline và tuỳ chọn API Cobalt tự host.
-
-> **Tối ưu cho tài khoản Apple miễn phí:** Giữ đúng **2 App IDs** (`TikKit` + `TikKitShare`), vừa gọn giới hạn **3 App IDs** khi sideload bằng SideStore / AltStore.
+> **Tối ưu cho tài khoản Apple miễn phí:** Giữ đúng **2 App IDs** (`com.personal.tikkit.app` + `com.personal.tikkit.app.share`), không cần App Group hay entitlement đặc biệt — vừa gọn giới hạn 3 App IDs khi sideload. (`TikKitTests` chỉ chạy trên CI Simulator, không nhúng vào `.ipa`).
 
 ---
+
+## Tính năng chính (v1.3.0 — 5 Tab + Shortcuts)
+
+### 1. Link & Tải (Tab 1)
+- **Lọc link sạch đa nền tảng:** Hỗ trợ TikTok / Douyin (tự phân giải link rút gọn `vt.`, `vm.`, `/t/`), **Instagram**, **YouTube / Shorts**, **X (Twitter)**, **Threads**, **Facebook** và các link web thông thường (bỏ `utm_*`, `fbclid`, `igsh`, `si`, `s`, `t`… nhưng giữ lại tham số cần thiết như `v`, `t`, `list` trên YouTube).
+- **Tải video mượt có `%` tiến độ & nút Huỷ:** Hỗ trợ retry tự động khi TikWM bị giới hạn tốc độ tạm thời và fallback tự động từ Cobalt về TikWM.
+- **Cobalt v10+ (Tuỳ chọn trong Cài đặt):** Nhập URL Cobalt tự host (hỗ trợ cả HTTP mạng LAN qua `NSAllowsLocalNetworking`) và **API Key lưu an toàn trong Keychain** để tải chất lượng HD 1080p từ Instagram, YouTube Shorts, X, Threads, Facebook.
+- **Smart Clipboard:** Mở app sau khi copy link sẽ hiện banner 1 chạm xử lý (tự chặn báo giả khi bạn copy trong chính app).
+- **TikTok Slide ảnh (`/photo/`):** Lưới ảnh gốc không watermark, **Lightbox** phóng to toàn màn hình (pinch-to-zoom, copy/lưu/đưa sang Sticker AI), lưu hàng loạt, tải nhạc MP3 và **ghép Slide thành Video MP4 (720×1280, nền mờ nghệ thuật, kèm nhạc nền tự nhỏ dần cuối) hoặc GIF động**.
+- **Âm thanh & Nhạc chuông:** Tải MP3 gốc hoặc tách `.m4a` offline; **Cắt đoạn với sóng âm (Waveform)** trực quan, kéo chọn vùng cắt & **Fade-in / Fade-out** (`0.5s`, `1s`, `2s`) xuất `.m4a` gửi sang GarageBand làm nhạc chuông iPhone.
+- **Tách lời thoại AI (Speech-to-Text):** Chuyển tiếng nói Tiếng Việt / English thành văn bản (ưu tiên on-device nếu máy hỗ trợ).
+
+### 2. Tạo GIF & APNG (Tab 2)
+- **Filmstrip Timeline:** Dải ảnh thumbnail trực quan để kéo chọn `[bắt đầu, kết thúc]` cực nhanh + nút **Xem lặp** đúng đoạn đã chọn.
+- **Định dạng GIF hoặc APNG Siêu nét:** APNG giữ kênh alpha 8-bit siêu mượt cho Sticker động tách nền không bị răng cưa.
+- **Tối ưu RAM & tốc độ:** Xuất nền (`Task.detached`), **streaming** ghi từng frame trực tiếp khi tắt Boomerang, **nút Huỷ tức thì**, và **giới hạn dung lượng tự động** (`< 5 MB`, `< 8 MB`).
+- **Tỉ lệ cắt (Crop) & Chữ meme kéo thả:** Chọn `Gốc`, `1:1`, `4:3`, `3:4`; đổi màu chữ, cỡ chữ, viền tương phản và kéo trực tiếp vị trí chữ trên màn hình preview.
+
+### 3. Sticker AI & Chụp ảnh HD (Tab 3)
+- **Filmstrip Scrubber + `-1 frame / +1 frame`:** Chọn đúng khoảnh khắc biểu cảm từ video, hoặc chọn ảnh từ Thư viện / Slide / Share Extension.
+- **Chọn từng chủ thể (Vision AI iOS 17+):** Khi khung hình có nhiều người/vật, app tự đánh dấu khung và cho **chạm trực tiếp lên chủ thể** (hoặc bấm chip `Tất cả`, `Chủ thể #1`, `#2`…) để chỉ giữ nhân vật bạn muốn.
+- **Tách nền on-device, viền màu, đổ bóng, Crop & Chữ meme kéo thả**, xuất **512×512 PNG trong suốt**; kèm nút **Chụp ảnh gốc HD** không nén về Photos.
+
+### 4. Kho Meme Pro (Tab 4)
+- **Cuộn mượt & tiết kiệm RAM:** Thumbnail được downsample và cache bất đồng bộ (`NSCache`), GIF preview được cache theo SHA256 và giải mã nền.
+- **Tổ chức thông minh:** Đánh dấu **Yêu thích ★**, **Đổi tên**, **Gắn thẻ (Tags)** tuỳ chỉnh, lọc theo loại/yêu thích/thẻ và tìm kiếm tức thì.
+- **Sao lưu & Khôi phục `.zip` (Quan trọng cho SideStore):** Nén toàn bộ `TikKitVault` ra 1 file `.zip` (thuần Swift + Apple `Compression` framework, có kiểm tra CRC32 & chống Zip-Slip) để cất lên iCloud Drive / Tệp; khôi phục chế độ **Gộp thêm** hoặc **Thay thế** bất cứ lúc nào.
+
+### 5. Lịch sử & Cài đặt (Tab 5)
+- Lịch sử link sạch kèm **nhãn nền tảng**, số tham số đã xoá và thanh **tìm kiếm**.
+- Quản lý Smart Clipboard, chất lượng HD, Cobalt v10 endpoint + API Key (Keychain), fallback TikWM, Sao lưu/Khôi phục Kho Meme và dọn cache an toàn.
+
+---
+
+## Share Extension & Apple Shortcuts (Action Button / Back Tap)
+
+- **Share Extension (`TikKit`):** Chạy trực tiếp từ menu *Chia sẻ* cho **Link**, **Text chứa link**, **Video** và **Ảnh** (chọn chia sẻ 1 ảnh từ Photos/Safari → **Tách nền Sticker AI trong TikKit**).
+- **Apple Shortcuts (App Intents):** Mở app **Phím tắt (Shortcuts)** → tìm **TikKit** để gán vào **Action Button** hoặc **Chạm mặt lưng (Back Tap)**:
+  1. **Làm sạch link TikTok** *(chạy nền, không cần mở app)*: Tự lấy link trong Clipboard → xoá tracking → copy lại link sạch.
+  2. **Dán nhanh & Xử lý Clipboard**: Mở TikKit và tự bắt đầu xử lý link vừa copy.
+  3. **Mở & Tải link bằng TikKit**: Nhận link từ một phím tắt khác và nạp thẳng vào app.
+
+---
+
+## Tự động kiểm thử & Build IPA (GitHub Actions)
+
+Mỗi khi push lên GitHub, workflow `.github/workflows/build-ipa.yml` chạy **1 job duy nhất** (`build-and-test` trên `macos-15`):
+1. Sinh project bằng **XcodeGen** (`project.yml`).
+2. Chạy toàn bộ **`TikKitTests`** trên iOS Simulator (Link cleaner đa nền tảng, parser TikWM & Cobalt v10, `HistoryStore`, `VaultStore`, Crop/Subject hit-test/Fade clamping, `SimpleZipArchive` STORE/DEFLATE/CRC32/Zip-Slip).
+3. Build unsigned **`TikKit.app`** (Release `iphoneos`) và kiểm tra **`TikKitShare.appex`** đã được nhúng.
+4. Trên nhánh `main`, tự đóng gói `.ipa`, phát hành **GitHub Release** và cập nhật `apps.json` trên nhánh `sidestore-source` từ `metadata/sidestore-description.txt`.
 
 ## Cách cài thủ công qua Sideloadly (Windows)
 

@@ -1,5 +1,41 @@
 import Foundation
 
+public enum SupportedPlatform: String, Codable, CaseIterable, Equatable, Identifiable {
+    case tiktok
+    case instagram
+    case youtube
+    case twitterX
+    case threads
+    case facebook
+    case generic
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .tiktok: return "TikTok"
+        case .instagram: return "Instagram"
+        case .youtube: return "YouTube"
+        case .twitterX: return "X"
+        case .threads: return "Threads"
+        case .facebook: return "Facebook"
+        case .generic: return "Web"
+        }
+    }
+
+    public var iconName: String {
+        switch self {
+        case .tiktok: return "music.note"
+        case .instagram: return "camera.fill"
+        case .youtube: return "play.rectangle.fill"
+        case .twitterX: return "at"
+        case .threads: return "bubble.left.and.bubble.right.fill"
+        case .facebook: return "f.circle.fill"
+        case .generic: return "link"
+        }
+    }
+}
+
 public struct CleanLinkResult: Codable, Equatable, Identifiable {
     public let id: UUID
     public let originalURL: String
@@ -7,6 +43,7 @@ public struct CleanLinkResult: Codable, Equatable, Identifiable {
     public let videoID: String?
     public let removedParamsCount: Int
     public let createdAt: Date
+    public let platform: SupportedPlatform
 
     public init(
         id: UUID = UUID(),
@@ -14,7 +51,8 @@ public struct CleanLinkResult: Codable, Equatable, Identifiable {
         cleanURL: String,
         videoID: String?,
         removedParamsCount: Int,
-        createdAt: Date = Date()
+        createdAt: Date = Date(),
+        platform: SupportedPlatform? = nil
     ) {
         self.id = id
         self.originalURL = originalURL
@@ -22,6 +60,40 @@ public struct CleanLinkResult: Codable, Equatable, Identifiable {
         self.videoID = videoID
         self.removedParamsCount = removedParamsCount
         self.createdAt = createdAt
+        if let platform {
+            self.platform = platform
+        } else if let url = URL(string: cleanURL) ?? URL(string: originalURL) {
+            self.platform = TikTokLinkCleaner.detectPlatform(for: url)
+        } else {
+            self.platform = .generic
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case originalURL
+        case cleanURL
+        case videoID
+        case removedParamsCount
+        case createdAt
+        case platform
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        originalURL = try container.decode(String.self, forKey: .originalURL)
+        cleanURL = try container.decode(String.self, forKey: .cleanURL)
+        videoID = try container.decodeIfPresent(String.self, forKey: .videoID)
+        removedParamsCount = try container.decode(Int.self, forKey: .removedParamsCount)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        if let decodedPlatform = try container.decodeIfPresent(SupportedPlatform.self, forKey: .platform) {
+            platform = decodedPlatform
+        } else if let url = URL(string: cleanURL) ?? URL(string: originalURL) {
+            platform = TikTokLinkCleaner.detectPlatform(for: url)
+        } else {
+            platform = .generic
+        }
     }
 }
 
@@ -45,6 +117,23 @@ public enum TikTokLinkError: LocalizedError {
 public enum TikTokLinkCleaner {
     private static let mobileUserAgent =
         "Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Mobile/15E148 Safari/604.1"
+
+    private static let commonTrackingParamNames: Set<String> = [
+        "igsh", "igshid", "fbclid", "gclid", "dclid", "msclkid", "twclid",
+        "si", "feature", "pp", "ref", "ref_src", "ref_url", "source",
+        "mibextid", "rdid", "share_url", "share_id", "is_from_webapp",
+        "sender_device", "sender_web_id", "_r", "_t", "checksum",
+        "sec_user_id", "user_id", "u_code", "preview_pb", "share_app_id",
+        "share_link_id", "social_sharing", "tt_from"
+    ]
+
+    private static let youtubeKeepParamNames: Set<String> = [
+        "v", "t", "list", "index"
+    ]
+
+    private static let twitterTrackingExtraNames: Set<String> = [
+        "s", "t"
+    ]
 
     /// Extracts the first HTTP/HTTPS URL from arbitrary shared text (e.g. TikTok share sheet copy).
     public static func extractURL(from rawText: String) -> URL? {
@@ -71,29 +160,54 @@ public enum TikTokLinkCleaner {
         return nil
     }
 
-    public static func isTikTokURL(_ url: URL) -> Bool {
-        guard let host = url.host?.lowercased() else { return false }
-        return host == "tiktok.com"
-            || host.hasSuffix(".tiktok.com")
-            || host == "douyin.com"
-            || host.hasSuffix(".douyin.com")
+    public static func detectPlatform(for url: URL) -> SupportedPlatform {
+        guard let host = url.host?.lowercased() else { return .generic }
+        if host == "tiktok.com" || host.hasSuffix(".tiktok.com")
+            || host == "douyin.com" || host.hasSuffix(".douyin.com") {
+            return .tiktok
+        }
+        if host == "instagram.com" || host.hasSuffix(".instagram.com") || host == "instagr.am" {
+            return .instagram
+        }
+        if host == "youtube.com" || host.hasSuffix(".youtube.com") || host == "youtu.be" {
+            return .youtube
+        }
+        if host == "x.com" || host.hasSuffix(".x.com")
+            || host == "twitter.com" || host.hasSuffix(".twitter.com") {
+            return .twitterX
+        }
+        if host == "threads.net" || host.hasSuffix(".threads.net")
+            || host == "threads.com" || host.hasSuffix(".threads.com") {
+            return .threads
+        }
+        if host == "facebook.com" || host.hasSuffix(".facebook.com") || host == "fb.watch" {
+            return .facebook
+        }
+        return .generic
     }
 
-    /// Resolves redirects (vt.tiktok.com, vm.tiktok.com, /t/...) and strips all tracking/sharer query parameters.
+    public static func isTikTokURL(_ url: URL) -> Bool {
+        detectPlatform(for: url) == .tiktok
+    }
+
+    public static func supportsMediaDownload(_ url: URL) -> Bool {
+        switch detectPlatform(for: url) {
+        case .tiktok, .instagram, .youtube, .twitterX, .threads, .facebook:
+            return true
+        case .generic:
+            return false
+        }
+    }
+
+    /// Resolves redirects (for short TikTok/Douyin links) and strips tracking parameters per platform.
     public static func clean(_ rawInput: String) async throws -> CleanLinkResult {
         guard let initialURL = extractURL(from: rawInput) else {
             throw TikTokLinkError.noURLFound
         }
 
-        guard isTikTokURL(initialURL) else {
-            // Still strip common tracking params if user pasted a generic URL
-            let (stripped, removed) = stripTrackingParameters(from: initialURL)
-            return CleanLinkResult(
-                originalURL: initialURL.absoluteString,
-                cleanURL: stripped.absoluteString,
-                videoID: nil,
-                removedParamsCount: removed
-            )
+        let initialPlatform = detectPlatform(for: initialURL)
+        guard initialPlatform == .tiktok else {
+            return cleanNonTikTokURL(initialURL, platform: initialPlatform)
         }
 
         let resolvedURL: URL
@@ -103,7 +217,7 @@ public enum TikTokLinkCleaner {
             resolvedURL = initialURL
         }
 
-        let (strippedURL, removedCount) = stripTrackingParameters(from: resolvedURL)
+        let (strippedURL, removedCount) = stripAllQueryAndFragment(from: resolvedURL)
         let normalizedURL = normalizeCanonicalTikTokURL(strippedURL)
         let videoID = extractVideoID(from: normalizedURL)
 
@@ -116,7 +230,21 @@ public enum TikTokLinkCleaner {
             originalURL: initialURL.absoluteString,
             cleanURL: normalizedURL.absoluteString,
             videoID: videoID,
-            removedParamsCount: totalRemoved
+            removedParamsCount: totalRemoved,
+            platform: .tiktok
+        )
+    }
+
+    /// Deterministic synchronous cleaning helper for non-TikTok platforms and unit tests.
+    static func cleanNonTikTokURL(_ url: URL, platform: SupportedPlatform? = nil) -> CleanLinkResult {
+        let detected = platform ?? detectPlatform(for: url)
+        let (stripped, removed) = stripTrackingParameters(from: url, platform: detected)
+        return CleanLinkResult(
+            originalURL: url.absoluteString,
+            cleanURL: stripped.absoluteString,
+            videoID: nil,
+            removedParamsCount: removed,
+            platform: detected
         )
     }
 
@@ -162,7 +290,6 @@ public enum TikTokLinkCleaner {
             do {
                 (_, response) = try await session.data(for: request)
             } catch {
-                // Retry with GET if server rejects HEAD
                 var getRequest = URLRequest(url: currentURL)
                 getRequest.httpMethod = "GET"
                 getRequest.setValue(mobileUserAgent, forHTTPHeaderField: "User-Agent")
@@ -178,7 +305,6 @@ public enum TikTokLinkCleaner {
                 break
             }
 
-            // If HEAD returned 405/403, try a ranged GET once
             if (http.statusCode == 405 || http.statusCode == 403), request.httpMethod == "HEAD" {
                 var getRequest = URLRequest(url: currentURL)
                 getRequest.httpMethod = "GET"
@@ -209,7 +335,7 @@ public enum TikTokLinkCleaner {
         return currentURL
     }
 
-    private static func stripTrackingParameters(from url: URL) -> (URL, Int) {
+    private static func stripAllQueryAndFragment(from url: URL) -> (URL, Int) {
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
             return (url, 0)
         }
@@ -222,9 +348,53 @@ public enum TikTokLinkCleaner {
         return (url, removedCount)
     }
 
+    static func stripTrackingParameters(from url: URL, platform: SupportedPlatform) -> (URL, Int) {
+        if platform == .tiktok {
+            return stripAllQueryAndFragment(from: url)
+        }
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return (url, 0)
+        }
+
+        let originalItems = components.queryItems ?? []
+        var kept: [URLQueryItem] = []
+        var removedCount = 0
+
+        for item in originalItems {
+            let lower = item.name.lowercased()
+            let shouldRemove: Bool
+            if platform == .youtube {
+                shouldRemove = !youtubeKeepParamNames.contains(lower)
+            } else {
+                let isPrefixTracking = lower.hasPrefix("utm_") || lower.hasPrefix("mc_") || lower.hasPrefix("ga_")
+                let isKnownTracking = commonTrackingParamNames.contains(lower)
+                    || (platform == .twitterX && twitterTrackingExtraNames.contains(lower))
+                shouldRemove = isPrefixTracking || isKnownTracking
+            }
+
+            if shouldRemove {
+                removedCount += 1
+            } else {
+                kept.append(item)
+            }
+        }
+
+        components.queryItems = kept.isEmpty ? nil : kept
+        components.fragment = nil
+
+        if var cleanedURL = components.url {
+            var str = cleanedURL.absoluteString
+            while str.hasSuffix("/") && str.count > 10 && kept.isEmpty {
+                str.removeLast()
+            }
+            cleanedURL = URL(string: str) ?? cleanedURL
+            return (cleanedURL, removedCount)
+        }
+        return (url, removedCount)
+    }
+
     private static func normalizeCanonicalTikTokURL(_ url: URL) -> URL {
         let path = url.path
-        // Handle mobile URLs like https://m.tiktok.com/v/7123456789.html
         if let host = url.host?.lowercased(), host == "m.tiktok.com",
            path.hasPrefix("/v/") {
             let rawID = path.replacingOccurrences(of: "/v/", with: "")
@@ -235,7 +405,6 @@ public enum TikTokLinkCleaner {
             }
         }
 
-        // Remove trailing slash for cleaner look
         var urlString = url.absoluteString
         while urlString.hasSuffix("/") && urlString.count > 10 {
             urlString.removeLast()
@@ -266,7 +435,6 @@ private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate {
         newRequest request: URLRequest,
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
-        // Stop automatic redirects so we inspect each Location header manually without downloading HTML bodies.
         completionHandler(nil)
     }
 }

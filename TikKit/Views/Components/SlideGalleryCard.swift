@@ -1,8 +1,20 @@
 import SwiftUI
+import UIKit
 
 struct SlideGalleryCard: View {
-    @EnvironmentObject private var appState: AppState
-    @EnvironmentObject private var vaultStore: VaultStore
+    @Environment(AppState.self) private var appState
+    @Environment(VaultStore.self) private var vaultStore
+
+    @State private var selectedLightboxIndex: Int?
+    @State private var secondsPerSlide: Double = 2.0
+    @State private var includeMusic: Bool = true
+    @State private var isExportingSlideshow = false
+    @State private var slideshowProgress: Double = 0
+    @State private var exportTask: Task<Void, Never>?
+    @State private var exportedVideoURL: URL?
+    @State private var exportedGIF: GIFExportResult?
+    @State private var shareItems: [Any] = []
+    @State private var showingShareSheet = false
 
     private let columns = [
         GridItem(.flexible(), spacing: 8),
@@ -59,6 +71,10 @@ struct SlideGalleryCard: View {
                         .frame(height: 118)
                         .frame(maxWidth: .infinity)
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            selectedLightboxIndex = index
+                        }
 
                         Text("#\(index + 1)")
                             .font(.caption2.bold())
@@ -100,11 +116,15 @@ struct SlideGalleryCard: View {
                     }
                     .contextMenu {
                         Button {
+                            selectedLightboxIndex = index
+                        } label: {
+                            Label("Xem phóng to", systemImage: "arrow.up.left.and.arrow.down.right")
+                        }
+                        Button {
                             Task { await appState.saveSingleSlideToPhotos(url: url, index: index) }
                         } label: {
                             Label("Lưu ảnh #\(index + 1) về Ảnh", systemImage: "photo.badge.arrow.down")
                         }
-
                         Button {
                             Task { await appState.sendSlideToStickerStudio(url: url, index: index) }
                         } label: {
@@ -159,11 +179,338 @@ struct SlideGalleryCard: View {
                 .disabled(appState.isExportingAudio)
             }
 
-            Text("Mẹo: Chạm nút đũa phép góc phải mỗi ảnh để đưa thẳng vào Sticker AI tách nền.")
+            Divider()
+
+            // Slideshow Export Studio
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Ghép Slide thành Video / GIF", systemImage: "film.stack.fill")
+                    .font(.subheadline.weight(.semibold))
+
+                HStack {
+                    Text("Mỗi ảnh")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Picker("Thời lượng", selection: $secondsPerSlide) {
+                        Text("1.5s").tag(1.5)
+                        Text("2.0s").tag(2.0)
+                        Text("3.0s").tag(3.0)
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: 200)
+                }
+
+                if appState.musicDownloadURL != nil {
+                    Toggle("Lồng nhạc nền gốc (tự nhỏ dần cuối)", isOn: $includeMusic)
+                        .font(.caption)
+                }
+
+                HStack(spacing: 8) {
+                    Button {
+                        startExportVideo()
+                    } label: {
+                        Label("Ghép Video MP4", systemImage: "film")
+                            .font(.caption.bold())
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 7)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(isExportingSlideshow)
+
+                    Button {
+                        startExportGIF()
+                    } label: {
+                        Label("Ghép thành GIF", systemImage: "sparkles.rectangle.stack")
+                            .font(.caption.bold())
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 7)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(isExportingSlideshow)
+                }
+
+                if isExportingSlideshow {
+                    HStack(spacing: 8) {
+                        ProgressView(value: slideshowProgress)
+                            .tint(.accentColor)
+                        Text("\(Int(slideshowProgress * 100))%")
+                            .font(.caption2.monospacedDigit())
+                        Button("Huỷ", role: .destructive) {
+                            exportTask?.cancel()
+                            isExportingSlideshow = false
+                        }
+                        .font(.caption2.bold())
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                }
+
+                if let exportedVideoURL {
+                    HStack(spacing: 8) {
+                        Button {
+                            Task {
+                                do {
+                                    try await MediaExportHelper.saveFileToPhotos(exportedVideoURL, isVideo: true)
+                                    appState.showToast("Đã lưu Video Slideshow vào Ảnh!")
+                                } catch {
+                                    appState.errorMessage = error.localizedDescription
+                                }
+                            }
+                        } label: {
+                            Label("Lưu MP4", systemImage: "photo.badge.arrow.down")
+                                .font(.caption.bold())
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+
+                        Button {
+                            shareItems = [exportedVideoURL]
+                            showingShareSheet = true
+                        } label: {
+                            Label("Chia sẻ MP4", systemImage: "square.and.arrow.up")
+                                .font(.caption.bold())
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+
+                if let exportedGIF {
+                    VStack(spacing: 8) {
+                        AnimatedGIFView(gifData: exportedGIF.data)
+                            .frame(height: 150)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                        HStack(spacing: 8) {
+                            Button {
+                                MediaExportHelper.copyGIFToPasteboard(exportedGIF.data)
+                                appState.showToast("Đã copy GIF Slideshow!")
+                            } label: {
+                                Label("Copy GIF", systemImage: "doc.on.clipboard.fill")
+                                    .font(.caption.bold())
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+
+                            Button {
+                                Task {
+                                    do {
+                                        try await MediaExportHelper.saveFileToPhotos(exportedGIF.fileURL)
+                                        appState.showToast("Đã lưu GIF Slideshow vào Ảnh!")
+                                    } catch {
+                                        appState.errorMessage = error.localizedDescription
+                                    }
+                                }
+                            } label: {
+                                Label("Lưu GIF", systemImage: "photo.badge.arrow.down")
+                                    .font(.caption.bold())
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+                }
+            }
+
+            Text("Mẹo: Chạm vào bất kỳ ảnh nào để phóng to toàn màn hình hoặc chạm nút đũa phép để tách nền tạo Sticker AI.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
         .padding(14)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .onDisappear {
+            exportTask?.cancel()
+        }
+        .fullScreenCover(item: Binding(
+            get: { selectedLightboxIndex.map { LightboxIndex(value: $0) } },
+            set: { selectedLightboxIndex = $0?.value }
+        )) { selection in
+            SlideLightboxSheet(
+                imageURLs: appState.slideImageURLs,
+                initialIndex: selection.value
+            )
+        }
+        .sheet(isPresented: $showingShareSheet) {
+            ShareSheetPresenter(items: shareItems)
+        }
+    }
+
+    private func startExportVideo() {
+        exportTask?.cancel()
+        exportedVideoURL = nil
+        isExportingSlideshow = true
+        slideshowProgress = 0
+        let urls = appState.slideImageURLs
+        let music = includeMusic ? appState.musicDownloadURL : nil
+        let seconds = secondsPerSlide
+
+        exportTask = Task {
+            do {
+                let outputURL = try await SlideshowExporter.exportSlideshowVideo(
+                    imageURLs: urls,
+                    musicURL: music,
+                    secondsPerSlide: seconds,
+                    includeMusic: includeMusic
+                ) { progress in
+                    Task { @MainActor in slideshowProgress = progress }
+                }
+                try Task.checkCancellation()
+                exportedVideoURL = outputURL
+                appState.showToast("Đã ghép xong Video Slideshow!")
+            } catch is CancellationError {
+                return
+            } catch {
+                appState.errorMessage = error.localizedDescription
+            }
+            isExportingSlideshow = false
+        }
+    }
+
+    private func startExportGIF() {
+        exportTask?.cancel()
+        exportedGIF = nil
+        isExportingSlideshow = true
+        slideshowProgress = 0
+        let urls = appState.slideImageURLs
+        let seconds = secondsPerSlide
+
+        exportTask = Task {
+            do {
+                let result = try await SlideshowExporter.exportSlideshowGIF(
+                    imageURLs: urls,
+                    secondsPerSlide: seconds
+                ) { progress in
+                    Task { @MainActor in slideshowProgress = progress }
+                }
+                try Task.checkCancellation()
+                exportedGIF = result
+                if appState.autoSaveToVault {
+                    vaultStore.saveFile(
+                        from: result.fileURL,
+                        kind: .gif,
+                        title: appState.videoTitle.isEmpty ? "Slideshow GIF" : appState.videoTitle,
+                        subtitle: "Slideshow • \(result.frameCount)f",
+                        preferredExtension: "gif"
+                    )
+                }
+                appState.showToast("Đã ghép xong GIF (\(MediaExportHelper.formatByteCount(result.fileSizeBytes)))!")
+            } catch is CancellationError {
+                return
+            } catch {
+                appState.errorMessage = error.localizedDescription
+            }
+            isExportingSlideshow = false
+        }
+    }
+}
+
+private struct LightboxIndex: Identifiable {
+    let value: Int
+    var id: Int { value }
+}
+
+private struct SlideLightboxSheet: View {
+    @Environment(AppState.self) private var appState
+    @Environment(\.dismiss) private var dismiss
+
+    let imageURLs: [URL]
+    @State private var currentIndex: Int
+    @State private var zoomScale: CGFloat = 1.0
+
+    init(imageURLs: [URL], initialIndex: Int) {
+        self.imageURLs = imageURLs
+        _currentIndex = State(initialValue: initialIndex)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Color.black.ignoresSafeArea()
+
+                TabView(selection: $currentIndex) {
+                    ForEach(Array(imageURLs.enumerated()), id: \.offset) { idx, url in
+                        AsyncImage(url: url) { phase in
+                            switch phase {
+                            case .success(let image):
+                                image
+                                    .resizable()
+                                    .scaledToFit()
+                                    .scaleEffect(zoomScale)
+                                    .gesture(
+                                        MagnifyGesture()
+                                            .onChanged { value in
+                                                zoomScale = max(1.0, min(4.0, value.magnification))
+                                            }
+                                            .onEnded { _ in
+                                                if zoomScale < 1.1 {
+                                                    withAnimation(.spring()) { zoomScale = 1.0 }
+                                                }
+                                            }
+                                    )
+                            case .failure:
+                                Image(systemName: "photo")
+                                    .font(.largeTitle)
+                                    .foregroundStyle(.white.opacity(0.6))
+                            default:
+                                ProgressView()
+                                    .tint(.white)
+                            }
+                        }
+                        .tag(idx)
+                    }
+                }
+                .tabViewStyle(.page(indexDisplayMode: .automatic))
+                .onChange(of: currentIndex) { _, _ in
+                    zoomScale = 1.0
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Text("\(currentIndex + 1) / \(imageURLs.count)")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.white)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Đóng") { dismiss() }
+                        .foregroundStyle(.white)
+                }
+                ToolbarItemGroup(placement: .bottomBar) {
+                    Button {
+                        let url = imageURLs[currentIndex]
+                        Task { await appState.saveSingleSlideToPhotos(url: url, index: currentIndex) }
+                    } label: {
+                        Label("Lưu ảnh", systemImage: "arrow.down.circle")
+                    }
+                    Spacer()
+                    Button {
+                        let url = imageURLs[currentIndex]
+                        Task {
+                            if let data = try? await TikTokVideoResolver.downloadImageData(from: url),
+                               let img = UIImage(data: data) {
+                                MediaExportHelper.copyImageToPasteboard(img)
+                                appState.markPasteboardHandled()
+                                appState.showToast("Đã copy ảnh #\(currentIndex + 1)!")
+                            }
+                        }
+                    } label: {
+                        Label("Copy ảnh", systemImage: "doc.on.doc")
+                    }
+                    Spacer()
+                    Button {
+                        let url = imageURLs[currentIndex]
+                        dismiss()
+                        Task { await appState.sendSlideToStickerStudio(url: url, index: currentIndex) }
+                    } label: {
+                        Label("Sticker AI", systemImage: "wand.and.stars")
+                    }
+                }
+            }
+            .toolbarBackground(.visible, for: .navigationBar, .bottomBar)
+            .toolbarBackground(Color.black.opacity(0.75), for: .navigationBar, .bottomBar)
+        }
     }
 }

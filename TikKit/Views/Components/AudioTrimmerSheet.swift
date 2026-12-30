@@ -8,16 +8,21 @@ struct AudioTrimmerSheet: View {
     let autoSaveToVault: Bool
     let onToast: (String) -> Void
 
-    @EnvironmentObject private var vaultStore: VaultStore
+    @Environment(VaultStore.self) private var vaultStore
     @Environment(\.dismiss) private var dismiss
 
     @State private var duration: Double = 0
     @State private var startTime: Double = 0
     @State private var endTime: Double = 30
+    @State private var fadeInSeconds: Double = 0
+    @State private var fadeOutSeconds: Double = 0
+    @State private var waveformBars: [Float] = []
     @State private var isLoadingDuration = true
 
     @State private var player: AVPlayer?
     @State private var isPlaying = false
+    @State private var playheadTime: Double = 0
+    @State private var timeObserver: Any?
     @State private var endObserver: NSObjectProtocol?
     @State private var stopTimer: Task<Void, Never>?
 
@@ -29,6 +34,8 @@ struct AudioTrimmerSheet: View {
     @State private var shareItems: [Any] = []
     @State private var showingShareSheet = false
 
+    private let fadeOptions: [Double] = [0, 0.5, 1.0, 2.0]
+
     private var safeDuration: Double {
         max(1.0, duration)
     }
@@ -38,7 +45,7 @@ struct AudioTrimmerSheet: View {
             ScrollView {
                 VStack(spacing: 16) {
                     if isLoadingDuration {
-                        ProgressView("Đang đọc thời lượng âm thanh...")
+                        ProgressView("Đang đọc âm thanh & dựng sóng âm...")
                             .padding(.top, 40)
                     } else if duration <= 0.5 {
                         ContentUnavailableView(
@@ -77,10 +84,14 @@ struct AudioTrimmerSheet: View {
                 }
             }
             .task {
-                let dur = await AudioExportService.loadDuration(of: sourceURL)
-                duration = dur
+                async let dur = AudioExportService.loadDuration(of: sourceURL)
+                async let bars = AudioWaveformGenerator.generate(from: sourceURL, barCount: 64)
+                let (loadedDur, loadedBars) = await (dur, bars)
+                duration = loadedDur
+                waveformBars = loadedBars
                 startTime = 0
-                endTime = min(dur, 30.0)
+                endTime = min(loadedDur, 30.0)
+                playheadTime = 0
                 isLoadingDuration = false
             }
             .onDisappear {
@@ -114,33 +125,16 @@ struct AudioTrimmerSheet: View {
                     .foregroundStyle(.tint)
             }
 
-            VStack(spacing: 10) {
-                HStack {
-                    Text("Bắt đầu")
-                        .font(.caption)
-                        .frame(width: 56, alignment: .leading)
-                    Slider(value: Binding(
-                        get: { startTime },
-                        set: { newValue in
-                            startTime = min(newValue, max(0, endTime - 0.5))
-                            stopPlayback()
-                        }
-                    ), in: 0...max(0.5, safeDuration - 0.5))
+            WaveformRangeTrimmerView(
+                bars: waveformBars.isEmpty ? Array(repeating: 0.25, count: 64) : waveformBars,
+                duration: safeDuration,
+                startTime: $startTime,
+                endTime: $endTime,
+                playheadTime: isPlaying ? playheadTime : nil,
+                onChanged: {
+                    stopPlayback()
                 }
-
-                HStack {
-                    Text("Kết thúc")
-                        .font(.caption)
-                        .frame(width: 56, alignment: .leading)
-                    Slider(value: Binding(
-                        get: { endTime },
-                        set: { newValue in
-                            endTime = max(startTime + 0.5, min(newValue, safeDuration))
-                            stopPlayback()
-                        }
-                    ), in: 0.5...safeDuration)
-                }
-            }
+            )
 
             HStack(spacing: 8) {
                 Button("15s") {
@@ -160,6 +154,34 @@ struct AudioTrimmerSheet: View {
             .font(.caption.bold())
             .buttonStyle(.bordered)
             .controlSize(.small)
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Fade-in (nhỏ dần đầu)")
+                        .font(.caption)
+                    Spacer()
+                    Picker("Fade-in", selection: $fadeInSeconds) {
+                        ForEach(fadeOptions, id: \.self) { val in
+                            Text(val == 0 ? "Tắt" : "\(formatFade(val))").tag(val)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: 210)
+                }
+
+                HStack {
+                    Text("Fade-out (nhỏ dần cuối)")
+                        .font(.caption)
+                    Spacer()
+                    Picker("Fade-out", selection: $fadeOutSeconds) {
+                        ForEach(fadeOptions, id: \.self) { val in
+                            Text(val == 0 ? "Tắt" : "\(formatFade(val))").tag(val)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: 210)
+                }
+            }
 
             Button {
                 togglePreview()
@@ -268,6 +290,7 @@ struct AudioTrimmerSheet: View {
         let newPlayer = AVPlayer(playerItem: item)
         let startCM = CMTime(seconds: startTime, preferredTimescale: 600)
         newPlayer.seek(to: startCM, toleranceBefore: .zero, toleranceAfter: .zero)
+        playheadTime = startTime
 
         endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,
@@ -275,6 +298,14 @@ struct AudioTrimmerSheet: View {
             queue: .main
         ) { _ in
             stopPlayback()
+        }
+
+        let interval = CMTime(seconds: 0.05, preferredTimescale: 600)
+        timeObserver = newPlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { currentTime in
+            let secs = CMTimeGetSeconds(currentTime)
+            if secs.isFinite {
+                playheadTime = secs
+            }
         }
 
         player = newPlayer
@@ -295,6 +326,10 @@ struct AudioTrimmerSheet: View {
     private func stopPlayback() {
         stopTimer?.cancel()
         stopTimer = nil
+        if let timeObserver, let player {
+            player.removeTimeObserver(timeObserver)
+        }
+        timeObserver = nil
         if let endObserver {
             NotificationCenter.default.removeObserver(endObserver)
             self.endObserver = nil
@@ -316,7 +351,9 @@ struct AudioTrimmerSheet: View {
                 sourceURL: sourceURL,
                 startTime: startTime,
                 endTime: endTime,
-                suggestedTitle: title.isEmpty ? "TikKit_Ringtone" : title
+                suggestedTitle: title.isEmpty ? "TikKit_Ringtone" : title,
+                fadeInSeconds: fadeInSeconds,
+                fadeOutSeconds: fadeOutSeconds
             )
             trimmedResult = result
 
@@ -338,6 +375,10 @@ struct AudioTrimmerSheet: View {
         }
     }
 
+    private func formatFade(_ seconds: Double) -> String {
+        seconds == floor(seconds) ? "\(Int(seconds))s" : String(format: "%.1fs", seconds)
+    }
+
     private func formatTime(_ seconds: Double) -> String {
         let clamped = max(0, seconds)
         let mins = Int(clamped) / 60
@@ -346,5 +387,114 @@ struct AudioTrimmerSheet: View {
             return String(format: "%d:%04.1f", mins, secs)
         }
         return String(format: "%.1fs", secs)
+    }
+}
+
+private struct WaveformRangeTrimmerView: View {
+    let bars: [Float]
+    let duration: Double
+    @Binding var startTime: Double
+    @Binding var endTime: Double
+    let playheadTime: Double?
+    let onChanged: () -> Void
+
+    @State private var dragStartAnchor: Double?
+    @State private var dragEndAnchor: Double?
+
+    private let height: CGFloat = 76
+    private let handleWidth: CGFloat = 14
+
+    var body: some View {
+        GeometryReader { geo in
+            let usableWidth = max(1, geo.size.width - handleWidth * 2)
+            let startRatio = min(1.0, max(0.0, startTime / max(0.5, duration)))
+            let endRatio = min(1.0, max(0.0, endTime / max(0.5, duration)))
+            let startX = handleWidth + CGFloat(startRatio) * usableWidth
+            let endX = handleWidth + CGFloat(endRatio) * usableWidth
+
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.primary.opacity(0.06))
+
+                // Waveform bars
+                HStack(spacing: 2) {
+                    ForEach(Array(bars.enumerated()), id: \.offset) { idx, amp in
+                        let barRatio = bars.count > 1 ? Double(idx) / Double(bars.count - 1) : 0
+                        let isActive = barRatio >= startRatio && barRatio <= endRatio
+                        Capsule()
+                            .fill(isActive ? Color.accentColor : Color.secondary.opacity(0.35))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: max(6, CGFloat(amp) * (height - 20)))
+                    }
+                }
+                .padding(.horizontal, handleWidth + 2)
+
+                // Active window highlight
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(Color.accentColor, lineWidth: 2)
+                    .frame(width: max(handleWidth * 2, endX - startX + handleWidth * 2), height: height)
+                    .offset(x: startX - handleWidth)
+                    .allowsHitTesting(false)
+
+                if let playheadTime {
+                    let playRatio = min(1.0, max(0.0, playheadTime / max(0.5, duration)))
+                    let playX = handleWidth + CGFloat(playRatio) * usableWidth
+                    Rectangle()
+                        .fill(Color.primary)
+                        .frame(width: 2, height: height - 8)
+                        .offset(x: playX - 1)
+                        .allowsHitTesting(false)
+                }
+
+                // Start handle
+                waveHandle(isLeft: true)
+                    .offset(x: startX - handleWidth)
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { value in
+                                if dragStartAnchor == nil { dragStartAnchor = startTime }
+                                let delta = Double(value.translation.width / usableWidth) * duration
+                                let next = max(0, min(endTime - 0.5, (dragStartAnchor ?? startTime) + delta))
+                                startTime = next
+                                onChanged()
+                            }
+                            .onEnded { _ in dragStartAnchor = nil }
+                    )
+
+                // End handle
+                waveHandle(isLeft: false)
+                    .offset(x: endX)
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { value in
+                                if dragEndAnchor == nil { dragEndAnchor = endTime }
+                                let delta = Double(value.translation.width / usableWidth) * duration
+                                let next = min(duration, max(startTime + 0.5, (dragEndAnchor ?? endTime) + delta))
+                                endTime = next
+                                onChanged()
+                            }
+                            .onEnded { _ in dragEndAnchor = nil }
+                    )
+            }
+        }
+        .frame(height: height)
+    }
+
+    private func waveHandle(isLeft: Bool) -> some View {
+        ZStack {
+            UnevenRoundedRectangle(
+                topLeadingRadius: isLeft ? 8 : 0,
+                bottomLeadingRadius: isLeft ? 8 : 0,
+                bottomTrailingRadius: isLeft ? 0 : 8,
+                topTrailingRadius: isLeft ? 0 : 8
+            )
+            .fill(Color.accentColor)
+            .frame(width: handleWidth, height: height)
+
+            Capsule()
+                .fill(Color.white.opacity(0.95))
+                .frame(width: 3, height: 26)
+        }
+        .contentShape(Rectangle().inset(by: -8))
     }
 }

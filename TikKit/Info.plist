@@ -64,7 +64,7 @@
     <string>TikKit cần quyền nhận diện giọng nói để tách lời thoại trong video TikTok thành văn bản ngay trên máy.</string>
     <key>NSAppTransportSecurity</key>
     <dict>
-        <key>NSAllowsArbitraryLoads</key>
+        <key>NSAllowsLocalNetworking</key>
         <true/>
     </dict>
     <key>ITSAppUsesNonExemptEncryption</key>

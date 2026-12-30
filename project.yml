@@ -11,7 +11,7 @@ settings:
     SWIFT_VERSION: "5.0"
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
     TARGETED_DEVICE_FAMILY: "1,2"
-    MARKETING_VERSION: "1.2.0"
+    MARKETING_VERSION: "1.3.0"
     CURRENT_PROJECT_VERSION: "1"
     ENABLE_BITCODE: NO
     GENERATE_INFOPLIST_FILE: NO
@@ -32,8 +32,13 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         CODE_SIGN_STYLE: Manual
-        CODE_SIGNING_ALLOWED: NO
-        CODE_SIGNING_REQUIRED: NO
+        "CODE_SIGNING_ALLOWED[sdk=iphoneos*]": NO
+        "CODE_SIGNING_REQUIRED[sdk=iphoneos*]": NO
+        "CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]": YES
+        "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
+      configs:
+        Debug:
+          ENABLE_TESTABILITY: YES
     dependencies:
       - target: TikKitShare
         embed: true
@@ -53,5 +58,31 @@ targets:
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
         CODE_SIGN_STYLE: Manual
-        CODE_SIGNING_ALLOWED: NO
+        "CODE_SIGNING_ALLOWED[sdk=iphoneos*]": NO
+        "CODE_SIGNING_REQUIRED[sdk=iphoneos*]": NO
+        "CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]": YES
+        "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
+
+  TikKitTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: TikKitTests
+    dependencies:
+      - target: TikKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.personal.tikkit.tests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGNING_ALLOWED: YES
         CODE_SIGNING_REQUIRED: NO
+
+schemes:
+  TikKit:
+    build:
+      targets:
+        TikKit: all
+    test:
+      targets:
+        - TikKitTests
