@@ -91,7 +91,8 @@ struct HomeImportTabView: View {
                         mediaURL: url,
                         title: appState.videoTitle,
                         preferOnDevice: appState.preferOnDeviceSpeech,
-                        onToast: { appState.showToast($0) }
+                        onToast: { appState.showToast($0) },
+                        onCopyText: { appState.copyTextToPasteboard($0, toast: "Đã copy lời thoại!") }
                     )
                 }
             }
@@ -162,13 +163,13 @@ struct HomeImportTabView: View {
             }
 
             HStack(spacing: 8) {
-                TextField("Dán link video hoặc slide /photo/...", text: inputText)
+                TextField("Dán link TikTok, IG, YouTube, X, Threads...", text: inputText)
                     .textFieldStyle(.roundedBorder)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .submitLabel(.go)
                     .onSubmit {
-                        Task { await appState.cleanAndLoadVideo() }
+                        appState.startCleanAndLoadVideo()
                     }
 
                 if !appState.inputText.isEmpty {
@@ -184,7 +185,7 @@ struct HomeImportTabView: View {
 
             HStack(spacing: 10) {
                 Button {
-                    Task { await appState.cleanAndLoadVideo() }
+                    appState.startCleanAndLoadVideo()
                 } label: {
                     HStack {
                         if appState.isBusy {
@@ -204,15 +205,32 @@ struct HomeImportTabView: View {
                 .buttonStyle(.borderedProminent)
                 .disabled(appState.isBusy)
 
-                Button {
-                    Task { await appState.cleanOnly() }
-                } label: {
-                    Text("Chỉ lọc link")
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.vertical, 10)
+                if appState.isBusy {
+                    Button("Huỷ", role: .destructive) {
+                        appState.cancelActiveLoad()
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .buttonStyle(.bordered)
+                } else {
+                    Button {
+                        Task { await appState.cleanOnly() }
+                    } label: {
+                        Text("Chỉ lọc link")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.vertical, 10)
+                    }
+                    .buttonStyle(.bordered)
                 }
-                .buttonStyle(.bordered)
-                .disabled(appState.isBusy)
+            }
+
+            if appState.isBusy, let progress = appState.downloadProgress {
+                VStack(alignment: .leading, spacing: 4) {
+                    ProgressView(value: progress)
+                        .tint(.accentColor)
+                    Text("Tiến độ tải: \(Int(progress * 100))%")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Divider()
@@ -253,10 +271,18 @@ struct HomeImportTabView: View {
 
     private func cleanLinkCard(_ result: CleanLinkResult) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label("Link sạch (đã bỏ tracking)", systemImage: "checkmark.shield.fill")
+            HStack(spacing: 6) {
+                Label("Link sạch", systemImage: "checkmark.shield.fill")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.green)
+
+                Label(result.platform.displayName, systemImage: result.platform.iconName)
+                    .font(.caption2.bold())
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Color.accentColor.opacity(0.14), in: Capsule())
+                    .foregroundStyle(.tint)
+
                 Spacer()
                 if result.removedParamsCount > 0 {
                     Text("-\(result.removedParamsCount) tham số")

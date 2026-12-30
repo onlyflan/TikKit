@@ -254,6 +254,8 @@ private struct VaultVisualCard: View {
     let onSendToSticker: () -> Void
     let onDelete: () -> Void
 
+    @State private var thumbnail: UIImage?
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ZStack(alignment: .topLeading) {
@@ -263,8 +265,8 @@ private struct VaultVisualCard: View {
                     Color.black.opacity(0.2)
                 }
 
-                if let uiImage = UIImage(contentsOfFile: fileURL.path) {
-                    Image(uiImage: uiImage)
+                if let thumbnail {
+                    Image(uiImage: thumbnail)
                         .resizable()
                         .scaledToFit()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -289,6 +291,9 @@ private struct VaultVisualCard: View {
             .contentShape(Rectangle())
             .onTapGesture {
                 onTapPreview()
+            }
+            .task(id: item.id) {
+                thumbnail = await ThumbnailCache.shared.thumbnail(for: fileURL, maxPixelSize: 320)
             }
 
             Text(item.title)

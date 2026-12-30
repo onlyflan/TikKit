@@ -12,9 +12,12 @@ struct GIFStudioView: View {
     @Environment(VaultStore.self) private var vaultStore
 
     @State private var player: AVPlayer?
+    @State private var timeObserver: Any?
+    @State private var isLoopingRange = false
     @State private var config = GIFExportConfig()
     @State private var isExporting = false
     @State private var exportProgress: Double = 0
+    @State private var exportTask: Task<Void, Never>?
     @State private var exportedGIF: GIFExportResult?
     @State private var savedToVault = false
     @State private var shareItems: [Any] = []
@@ -229,27 +232,37 @@ struct GIFStudioView: View {
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
             // Export CTA
-            Button {
-                Task { await generateGIF() }
-            } label: {
-                HStack {
-                    if isExporting {
-                        ProgressView()
-                            .tint(.white)
-                        Text(config.removeBackground
-                             ? "AI đang tách nền GIF... \(Int(exportProgress * 100))%"
-                             : "Đang tạo GIF... \(Int(exportProgress * 100))%")
-                    } else {
-                        Image(systemName: config.removeBackground ? "wand.and.stars" : "sparkles.rectangle.stack.fill")
-                        Text(config.removeBackground ? "Tạo Sticker GIF không nền" : "Tạo GIF ngay")
+            HStack(spacing: 10) {
+                Button {
+                    startExportGIF()
+                } label: {
+                    HStack {
+                        if isExporting {
+                            ProgressView()
+                                .tint(.white)
+                            Text(config.removeBackground
+                                 ? "AI đang tách nền... \(Int(exportProgress * 100))%"
+                                 : "Đang xuất \(config.outputFormat.rawValue)... \(Int(exportProgress * 100))%")
+                        } else {
+                            Image(systemName: config.removeBackground ? "wand.and.stars" : "sparkles.rectangle.stack.fill")
+                            Text(config.removeBackground ? "Tạo Sticker động không nền" : "Tạo \(config.outputFormat.rawValue) ngay")
+                        }
                     }
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
                 }
-                .font(.headline)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
+                .buttonStyle(.borderedProminent)
+                .disabled(isExporting)
+
+                if isExporting {
+                    Button("Huỷ", role: .destructive) {
+                        cancelExport()
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .buttonStyle(.bordered)
+                }
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(isExporting)
 
             if isExporting {
                 ProgressView(value: exportProgress)
@@ -355,6 +368,8 @@ struct GIFStudioView: View {
             setupPlayer()
         }
         .onDisappear {
+            cancelExport(showToast: false)
+            removeTimeObserver()
             player?.pause()
         }
         .sheet(isPresented: $showingShareSheet) {
@@ -363,12 +378,31 @@ struct GIFStudioView: View {
     }
 
     private func setupPlayer() {
+        removeTimeObserver()
         player?.pause()
+        isLoopingRange = false
         let newPlayer = AVPlayer(url: videoURL)
         player = newPlayer
         config.startTime = 0
         config.endTime = min(safeDuration, 3.0)
         seekPlayer(to: 0)
+
+        let interval = CMTime(seconds: 0.05, preferredTimescale: 600)
+        timeObserver = newPlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { time in
+            guard isLoopingRange else { return }
+            let seconds = CMTimeGetSeconds(time)
+            if seconds >= config.endTime || seconds < config.startTime - 0.15 {
+                let target = CMTime(seconds: config.startTime, preferredTimescale: 600)
+                newPlayer.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+            }
+        }
+    }
+
+    private func removeTimeObserver() {
+        if let timeObserver, let player {
+            player.removeTimeObserver(timeObserver)
+        }
+        timeObserver = nil
     }
 
     private func seekPlayer(to seconds: Double) {
@@ -377,16 +411,38 @@ struct GIFStudioView: View {
     }
 
     private func previewSelectedRange() {
+        isLoopingRange = true
         seekPlayer(to: config.startTime)
         player?.play()
     }
 
+    private func startExportGIF() {
+        exportTask?.cancel()
+        exportTask = Task {
+            await generateGIF()
+        }
+    }
+
+    private func cancelExport(showToast: Bool = true) {
+        let wasRunning = isExporting
+        exportTask?.cancel()
+        exportTask = nil
+        isExporting = false
+        if showToast && wasRunning {
+            onToast("Đã huỷ xuất \(config.outputFormat.rawValue)")
+        }
+    }
+
     private func generateGIF() async {
+        isLoopingRange = false
         player?.pause()
         isExporting = true
         exportProgress = 0
         savedToVault = false
-        defer { isExporting = false }
+        defer {
+            isExporting = false
+            exportTask = nil
+        }
 
         do {
             let result = try await GIFExporter.export(videoURL: videoURL, config: config) { progress in
@@ -394,11 +450,14 @@ struct GIFStudioView: View {
                     exportProgress = progress
                 }
             }
+            try Task.checkCancellation()
             exportedGIF = result
             if appState.autoSaveToVault {
                 savedToVault = saveGIFToVault(result)
             }
-            onToast("Tạo xong GIF (\(MediaExportHelper.formatByteCount(result.fileSizeBytes)))!")
+            onToast("Tạo xong \(result.outputFormat.rawValue) (\(MediaExportHelper.formatByteCount(result.fileSizeBytes)))!")
+        } catch is CancellationError {
+            return
         } catch {
             onError(error.localizedDescription)
         }
@@ -409,15 +468,18 @@ struct GIFStudioView: View {
         let title = config.captionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? (appState.videoTitle.isEmpty ? "GIF TikKit" : appState.videoTitle)
             : config.captionText
-        let subtitle = result.hasTransparency
-            ? "Sticker động • \(result.frameCount)f"
-            : "GIF • \(result.frameCount)f"
+        let subtitle: String
+        if result.outputFormat == .apng {
+            subtitle = result.hasTransparency ? "APNG Sticker động • \(result.frameCount)f" : "APNG • \(result.frameCount)f"
+        } else {
+            subtitle = result.hasTransparency ? "Sticker động • \(result.frameCount)f" : "GIF • \(result.frameCount)f"
+        }
         let item = vaultStore.saveFile(
             from: result.fileURL,
             kind: .gif,
             title: title,
             subtitle: subtitle,
-            preferredExtension: "gif"
+            preferredExtension: result.outputFormat.fileExtension
         )
         if item != nil {
             savedToVault = true

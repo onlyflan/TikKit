@@ -17,7 +17,7 @@ struct SettingsSheetView: View {
                 Section("Hành vi mặc định") {
                     Toggle("Tự phát hiện link vừa copy (Smart Clipboard)", isOn: $appState.smartClipboardEnabled)
                     Toggle("Tự động copy link sạch vào Clipboard", isOn: $appState.autoCopyCleanLink)
-                    Toggle("Ưu tiên tải video chất lượng HD", isOn: $appState.preferHDVideo)
+                    Toggle("Ưu tiên tải video chất lượng HD (1080p)", isOn: $appState.preferHDVideo)
                     Toggle("Tự lưu GIF / Sticker / MP3 vào Kho Meme", isOn: $appState.autoSaveToVault)
                     Toggle("Ưu tiên nhận diện giọng nói offline", isOn: $appState.preferOnDeviceSpeech)
                 }
@@ -30,10 +30,16 @@ struct SettingsSheetView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
+
+                    SecureField("Cobalt API Key (tuỳ chọn)", text: $appState.cobaltAPIKey)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+
+                    Toggle("Tự động chuyển sang TikWM nếu Cobalt lỗi", isOn: $appState.enableFallbackResolver)
                 } header: {
-                    Text("API phân giải video (Tuỳ chọn)")
+                    Text("API phân giải video (Cobalt v10+ / TikWM)")
                 } footer: {
-                    Text("Để trống sẽ dùng TikWM API công khai. Bạn có thể nhập URL Cobalt tự host (VD: https://your-cobalt.example.com/) nếu muốn.")
+                    Text("Để trống sẽ dùng TikWM API công khai cho TikTok. Khi nhập URL Cobalt tự host (hỗ trợ cả HTTP mạng LAN), bạn có thể tải thêm Instagram, YouTube Shorts, X, Threads & Facebook. API Key được lưu an toàn trong Keychain.")
                 }
 
                 Section("Lưu trữ & Bộ nhớ") {

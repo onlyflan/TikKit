@@ -51,6 +51,7 @@ final class HistoryStore {
         return items.filter {
             $0.cleanURL.lowercased().contains(trimmed)
                 || $0.originalURL.lowercased().contains(trimmed)
+                || $0.platform.displayName.lowercased().contains(trimmed)
                 || ($0.videoID?.lowercased().contains(trimmed) ?? false)
         }
     }

@@ -62,6 +62,7 @@ final class AppState {
 
     var isBusy: Bool = false
     var busyMessage: String = ""
+    var downloadProgress: Double?
     var errorMessage: String?
     var toastMessage: String?
 
@@ -96,6 +97,14 @@ final class AppState {
         didSet { defaults.set(customResolverEndpoint, forKey: TikTokVideoResolver.customEndpointDefaultsKey) }
     }
 
+    var enableFallbackResolver: Bool {
+        didSet { defaults.set(enableFallbackResolver, forKey: TikTokVideoResolver.enableFallbackDefaultsKey) }
+    }
+
+    var cobaltAPIKey: String {
+        didSet { KeychainHelper.save(cobaltAPIKey, account: TikTokVideoResolver.customAPIKeyAccount) }
+    }
+
     private enum Keys {
         static let autoCopyCleanLink = "tikkit.autoCopyCleanLink"
         static let preferHDVideo = "tikkit.preferHDVideo"
@@ -106,6 +115,8 @@ final class AppState {
 
     @ObservationIgnored
     private var toastTask: Task<Void, Never>?
+    @ObservationIgnored
+    private var activeLoadTask: Task<Void, Never>?
     @ObservationIgnored
     private var lastHandledPasteboardChangeCount: Int = -1
 
@@ -121,6 +132,8 @@ final class AppState {
         self.autoSaveToVault = defaults.object(forKey: Keys.autoSaveToVault) as? Bool ?? true
         self.preferOnDeviceSpeech = defaults.object(forKey: Keys.preferOnDeviceSpeech) as? Bool ?? true
         self.customResolverEndpoint = defaults.string(forKey: TikTokVideoResolver.customEndpointDefaultsKey) ?? ""
+        self.enableFallbackResolver = defaults.object(forKey: TikTokVideoResolver.enableFallbackDefaultsKey) as? Bool ?? true
+        self.cobaltAPIKey = KeychainHelper.read(account: TikTokVideoResolver.customAPIKeyAccount) ?? ""
     }
 
     func showToast(_ message: String) {
@@ -145,6 +158,20 @@ final class AppState {
         lastHandledPasteboardChangeCount = UIPasteboard.general.changeCount
         detectedClipboardURLBanner = false
         showToast(toast)
+    }
+
+    func markPasteboardHandled() {
+        lastHandledPasteboardChangeCount = UIPasteboard.general.changeCount
+        detectedClipboardURLBanner = false
+    }
+
+    func cancelActiveLoad() {
+        activeLoadTask?.cancel()
+        activeLoadTask = nil
+        isBusy = false
+        busyMessage = ""
+        downloadProgress = nil
+        showToast("Đã huỷ tác vụ đang chạy")
     }
 
     /// Detects probable URLs in clipboard without triggering iOS paste permission alert.
@@ -198,9 +225,7 @@ final class AppState {
            !rawTarget.isEmpty {
             selectedTab = .home
             inputText = rawTarget
-            Task {
-                await cleanAndLoadVideo(rawInput: rawTarget)
-            }
+            startCleanAndLoadVideo(rawInput: rawTarget)
         }
     }
 
@@ -214,20 +239,26 @@ final class AppState {
             return
         }
         inputText = pasted
-        Task {
-            await cleanAndLoadVideo(rawInput: pasted)
+        startCleanAndLoadVideo(rawInput: pasted)
+    }
+
+    func startCleanAndLoadVideo(rawInput: String? = nil) {
+        activeLoadTask?.cancel()
+        activeLoadTask = Task { [weak self] in
+            await self?.cleanAndLoadVideo(rawInput: rawInput)
         }
     }
 
     func cleanOnly(rawInput: String? = nil) async {
         let source = rawInput ?? inputText
         guard !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            errorMessage = "Hãy dán link TikTok trước nhé."
+            errorMessage = "Hãy dán link trước nhé."
             return
         }
 
         errorMessage = nil
         isBusy = true
+        downloadProgress = nil
         busyMessage = "Đang làm sạch link..."
         defer {
             isBusy = false
@@ -243,6 +274,8 @@ final class AppState {
             } else {
                 showToast("Đã làm sạch link!")
             }
+        } catch is CancellationError {
+            return
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -251,16 +284,18 @@ final class AppState {
     func cleanAndLoadVideo(rawInput: String? = nil) async {
         let source = rawInput ?? inputText
         guard !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            errorMessage = "Hãy dán link TikTok trước nhé."
+            errorMessage = "Hãy dán link trước nhé."
             return
         }
 
         errorMessage = nil
         isBusy = true
+        downloadProgress = nil
         busyMessage = "Đang làm sạch link..."
 
         do {
             let cleaned = try await TikTokLinkCleaner.clean(source)
+            try Task.checkCancellation()
             cleanResult = cleaned
             historyStore.append(cleaned)
 
@@ -270,18 +305,30 @@ final class AppState {
                 detectedClipboardURLBanner = false
             }
 
-            guard let urlObj = URL(string: cleaned.cleanURL), TikTokLinkCleaner.isTikTokURL(urlObj) else {
+            guard let urlObj = URL(string: cleaned.cleanURL),
+                  TikTokLinkCleaner.supportsMediaDownload(urlObj) else {
                 isBusy = false
                 busyMessage = ""
-                showToast("Đã làm sạch link!")
+                showToast("Đã làm sạch link \(cleaned.platform.displayName)!")
                 return
             }
 
-            busyMessage = "Đang lấy nội dung TikTok..."
+            let isTikTok = TikTokLinkCleaner.isTikTokURL(urlObj)
+            let hasCustomEndpoint = !customResolverEndpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if !isTikTok && !hasCustomEndpoint {
+                isBusy = false
+                busyMessage = ""
+                showToast("Đã làm sạch link \(cleaned.platform.displayName)!")
+                errorMessage = VideoResolverError.requiresCustomResolver(cleaned.platform.displayName).errorDescription
+                return
+            }
+
+            busyMessage = "Đang lấy nội dung \(cleaned.platform.displayName)..."
             let resolved = try await TikTokVideoResolver.resolveMedia(
                 from: cleaned.cleanURL,
                 preferHD: preferHDVideo
             )
+            try Task.checkCancellation()
 
             if resolved.isPhotoSlideshow {
                 videoURL = nil
@@ -298,12 +345,21 @@ final class AppState {
 
                 isBusy = false
                 busyMessage = ""
+                downloadProgress = nil
                 showToast("Đã tìm thấy \(resolved.imageURLs.count) ảnh slide!")
                 return
             }
 
             busyMessage = "Đang tải video về máy..."
-            let localURL = try await TikTokVideoResolver.downloadVideo(from: resolved)
+            downloadProgress = 0
+            let localURL = try await TikTokVideoResolver.downloadVideo(from: resolved) { [weak self] progress in
+                Task { @MainActor in
+                    self?.downloadProgress = progress
+                    let pct = Int(progress * 100)
+                    self?.busyMessage = "Đang tải video... \(pct)%"
+                }
+            }
+            try Task.checkCancellation()
             await loadLocalVideo(
                 url: localURL,
                 title: resolved.title,
@@ -315,10 +371,19 @@ final class AppState {
 
             isBusy = false
             busyMessage = ""
+            downloadProgress = nil
+            activeLoadTask = nil
             showToast(autoCopyCleanLink ? "Đã copy link sạch & tải xong video!" : "Tải xong video!")
+        } catch is CancellationError {
+            isBusy = false
+            busyMessage = ""
+            downloadProgress = nil
+            activeLoadTask = nil
         } catch {
             isBusy = false
             busyMessage = ""
+            downloadProgress = nil
+            activeLoadTask = nil
             errorMessage = error.localizedDescription
         }
     }
@@ -445,7 +510,7 @@ final class AppState {
 
     func prepareAudioDownload(vaultStore: VaultStore? = nil) async {
         guard videoURL != nil || musicDownloadURL != nil else {
-            errorMessage = "Chưa có video hoặc link TikTok để tải MP3."
+            errorMessage = "Chưa có video hoặc link để tải MP3."
             return
         }
 
@@ -482,6 +547,8 @@ final class AppState {
     }
 
     func clearTemporaryCache() {
+        activeLoadTask?.cancel()
+        activeLoadTask = nil
         let tmp = FileManager.default.temporaryDirectory
         if let files = try? FileManager.default.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil) {
             for file in files {
@@ -491,7 +558,18 @@ final class AppState {
                 }
             }
         }
+        // Clear references to deleted temp media so GIF/Sticker studios don't read missing files.
+        videoURL = nil
+        videoDuration = 0
+        videoTitle = ""
+        videoAuthor = ""
+        musicDownloadURL = nil
+        musicTitle = ""
+        musicAuthor = ""
         exportedAudio = nil
+        slideImageURLs = []
+        downloadProgress = nil
+        ThumbnailCache.shared.clearAll()
         showToast("Đã dọn bộ nhớ tạm")
     }
 }

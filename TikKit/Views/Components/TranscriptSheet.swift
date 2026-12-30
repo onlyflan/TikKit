@@ -6,6 +6,7 @@ struct TranscriptSheet: View {
     let title: String
     let preferOnDevice: Bool
     let onToast: (String) -> Void
+    var onCopyText: ((String) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
 
@@ -110,8 +111,12 @@ struct TranscriptSheet: View {
                 if !transcriptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     HStack(spacing: 10) {
                         Button {
-                            UIPasteboard.general.string = transcriptText
-                            onToast("Đã copy lời thoại!")
+                            if let onCopyText {
+                                onCopyText(transcriptText)
+                            } else {
+                                UIPasteboard.general.string = transcriptText
+                                onToast("Đã copy lời thoại!")
+                            }
                         } label: {
                             Label("Copy văn bản", systemImage: "doc.on.doc.fill")
                                 .font(.headline)

@@ -120,6 +120,7 @@ final class VaultStore {
 
     func delete(_ item: VaultItem) {
         let url = fileURL(for: item)
+        ThumbnailCache.shared.invalidate(url: url)
         try? FileManager.default.removeItem(at: url)
         items.removeAll { $0.id == item.id }
         persistIndex()
@@ -127,7 +128,9 @@ final class VaultStore {
 
     func clearAll() {
         for item in items {
-            try? FileManager.default.removeItem(at: fileURL(for: item))
+            let url = fileURL(for: item)
+            ThumbnailCache.shared.invalidate(url: url)
+            try? FileManager.default.removeItem(at: url)
         }
         items.removeAll()
         persistIndex()
