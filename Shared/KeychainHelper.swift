@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 public enum KeychainHelper {
-    private static let defaultService = "com.personal.tikkit.secrets"
+    public static let defaultService = "com.personal.tikkit.secrets"
 
     @discardableResult
     public static func save(_ value: String, account: String, service: String = defaultService) -> Bool {
