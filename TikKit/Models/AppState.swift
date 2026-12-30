@@ -110,10 +110,10 @@ final class AppState {
     private var lastHandledPasteboardChangeCount: Int = -1
 
     init(
-        historyStore: HistoryStore = HistoryStore(),
+        historyStore: HistoryStore? = nil,
         defaults: UserDefaults = .standard
     ) {
-        self.historyStore = historyStore
+        self.historyStore = historyStore ?? HistoryStore(defaults: defaults)
         self.defaults = defaults
         self.autoCopyCleanLink = defaults.object(forKey: Keys.autoCopyCleanLink) as? Bool ?? true
         self.preferHDVideo = defaults.object(forKey: Keys.preferHDVideo) as? Bool ?? true
