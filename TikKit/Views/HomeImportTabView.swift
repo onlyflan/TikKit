@@ -439,15 +439,15 @@ struct HomeImportTabView: View {
 
     private var quickGuideCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("Tính năng mới trên TikKit v1.2", systemImage: "bolt.fill")
+            Label("Tính năng mới trên TikKit v1.3", systemImage: "bolt.fill")
                 .font(.headline)
                 .foregroundStyle(.tint)
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("1. **Smart Clipboard:** Copy link TikTok rồi mở app là có banner 1 chạm xử lý.")
-                Text("2. **Slide ảnh `/photo/`:** Tải hàng loạt ảnh gốc không watermark & nhạc MP3.")
-                Text("3. **Sticker động không nền:** Bật tách nền AI từng frame ngay trong tab **Tạo GIF**.")
-                Text("4. **Kho Meme:** Lưu sẵn GIF/Sticker/MP3 để bấm 1 chạm Copy gửi Messenger.")
+                Text("1. **Đa nền tảng & Cobalt v10:** Lọc link sạch cho TikTok, IG, YouTube, X, Threads, Facebook; hỗ trợ API Key (Keychain) & tự fallback TikWM.")
+                Text("2. **Studio Pro (Filmstrip & Waveform):** Kéo dải ảnh chọn frame GIF/Sticker, sóng âm có Fade-in/out, chạm chọn từng chủ thể AI & kéo thả chữ meme.")
+                Text("3. **Slideshow MP4/GIF & APNG:** Xem phóng to Slide ảnh, ghép thành video kèm nhạc nền và xuất Sticker động APNG siêu nét.")
+                Text("4. **Kho Meme Pro & Phím tắt:** Yêu thích, gắn thẻ, sao lưu `.zip` cho SideStore, Share Ảnh trực tiếp & chạy bằng Action Button (Shortcuts).")
             }
             .font(.footnote)
             .foregroundStyle(.secondary)
