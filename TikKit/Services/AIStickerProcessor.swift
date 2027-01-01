@@ -31,6 +31,8 @@ enum MediaCropPreset: String, CaseIterable, Identifiable {
     case square = "1:1"
     case fourThree = "4:3"
     case portrait = "3:4"
+    case widescreen = "16:9"
+    case story = "9:16"
 
     var id: String { rawValue }
 
@@ -40,6 +42,8 @@ enum MediaCropPreset: String, CaseIterable, Identifiable {
         case .square: return 1.0
         case .fourThree: return 4.0 / 3.0
         case .portrait: return 3.0 / 4.0
+        case .widescreen: return 16.0 / 9.0
+        case .story: return 9.0 / 16.0
         }
     }
 
@@ -72,16 +76,53 @@ enum MediaCropPreset: String, CaseIterable, Identifiable {
     }
 }
 
+enum MemeCaptionBackground: String, CaseIterable, Identifiable {
+    case none = "Không"
+    case darkPill = "Nền tối"
+    case lightPill = "Nền sáng"
+
+    var id: String { rawValue }
+
+    var uiColor: UIColor? {
+        switch self {
+        case .none: return nil
+        case .darkPill: return UIColor.black.withAlphaComponent(0.72)
+        case .lightPill: return UIColor.white.withAlphaComponent(0.84)
+        }
+    }
+}
+
 struct MemeCaptionStyle: Equatable {
     var text: String = ""
+    var topText: String = ""
     var color: StickerBorderColor = .white
     var fontSizeScale: CGFloat = 1.0
     /// Normalized vertical center position in 0.08...0.92 (top = 0.12, center = 0.50, bottom = 0.88).
     var verticalPosition: CGFloat = 0.88
     var hasOutline: Bool = true
+    var uppercase: Bool = false
+    var backgroundStyle: MemeCaptionBackground = .none
 
     var trimmedText: String {
         text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var trimmedTopText: String {
+        topText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var displayText: String {
+        let base = trimmedText
+        return uppercase ? base.uppercased() : base
+    }
+
+    var displayTopText: String {
+        let base = trimmedTopText
+        return uppercase ? base.uppercased() : base
+    }
+
+    var hasAnyText: Bool {
+        !trimmedText.isEmpty || !trimmedTopText.isEmpty
     }
 
     var strokeUIColor: UIColor {
@@ -91,9 +132,25 @@ struct MemeCaptionStyle: Equatable {
 
 enum MemeCaptionRenderer {
     static func drawCaption(_ style: MemeCaptionStyle, in size: CGSize) {
-        let text = style.trimmedText
-        guard !text.isEmpty, size.width > 0, size.height > 0 else { return }
+        guard size.width > 0, size.height > 0 else { return }
 
+        let top = style.displayTopText
+        if !top.isEmpty {
+            drawTextBlock(top, style: style, yRatio: 0.11, in: size)
+        }
+
+        let main = style.displayText
+        if !main.isEmpty {
+            drawTextBlock(main, style: style, yRatio: style.verticalPosition, in: size)
+        }
+    }
+
+    private static func drawTextBlock(
+        _ text: String,
+        style: MemeCaptionStyle,
+        yRatio: CGFloat,
+        in size: CGSize
+    ) {
         let baseFont = max(18, min(size.width, size.height) * 0.095)
         let fontSize = baseFont * max(0.7, min(1.5, style.fontSizeScale))
 
@@ -120,7 +177,7 @@ enum MemeCaptionRenderer {
             context: nil
         )
 
-        let clampedYRatio = max(0.08, min(0.92, style.verticalPosition))
+        let clampedYRatio = max(0.08, min(0.92, yRatio))
         let drawHeight = ceil(textBounds.height) + 6
         let desiredCenterY = size.height * clampedYRatio
         let yPos = max(8, min(size.height - drawHeight - 8, desiredCenterY - drawHeight / 2.0))
@@ -131,6 +188,19 @@ enum MemeCaptionRenderer {
             width: maxWidth,
             height: drawHeight
         )
+
+        if let pillColor = style.backgroundStyle.uiColor {
+            let pillWidth = min(maxWidth + 18, ceil(textBounds.width) + 24)
+            let pillRect = CGRect(
+                x: (size.width - pillWidth) / 2.0,
+                y: max(4, yPos - 4),
+                width: pillWidth,
+                height: drawHeight + 6
+            )
+            pillColor.setFill()
+            UIBezierPath(roundedRect: pillRect, cornerRadius: max(10, fontSize * 0.35)).fill()
+        }
+
         attributed.draw(in: drawRect)
     }
 
@@ -191,6 +261,9 @@ struct StickerStyleConfig: Equatable {
     var borderWidth: CGFloat = 10
     var borderColor: StickerBorderColor = .white
     var addShadow: Bool = true
+    var transform: MediaTransform = .identity
+    var colorFilter: MediaColorFilter = .none
+    var tiltDegrees: Double = 0
     var cropPreset: MediaCropPreset = .original
     /// Empty means keep all detected foreground instances.
     var selectedInstanceIDs: Set<Int> = []
@@ -248,8 +321,13 @@ enum AIStickerProcessor {
         }
     }
 
-    /// Extracts a full-resolution original PNG frame without downscaling.
-    static func extractHDFrame(from videoURL: URL, at seconds: Double) async throws -> CapturedFrameResult {
+    /// Extracts a full-resolution original PNG frame without downscaling, applying optional transform & filter.
+    static func extractHDFrame(
+        from videoURL: URL,
+        at seconds: Double,
+        transform: MediaTransform = .identity,
+        colorFilter: MediaColorFilter = .none
+    ) async throws -> CapturedFrameResult {
         let asset = AVURLAsset(url: videoURL)
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
@@ -258,14 +336,16 @@ enum AIStickerProcessor {
         generator.maximumSize = .zero
 
         let time = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
-        let cgImage: CGImage
+        let rawCG: CGImage
         do {
-            cgImage = try await generator.image(at: time).image
+            rawCG = try await generator.image(at: time).image
         } catch {
             throw StickerProcessorError.frameExtractionFailed
         }
 
-        let image = UIImage(cgImage: cgImage)
+        let transformedCG = transform.apply(to: rawCG)
+        let filteredCG = colorFilter.apply(to: transformedCG, context: ciContext)
+        let image = UIImage(cgImage: filteredCG)
         guard let pngData = image.pngData() else {
             throw StickerProcessorError.renderingFailed
         }
@@ -279,6 +359,7 @@ enum AIStickerProcessor {
     /// Detects individual foreground instances in the image so users can tap to pick/exclude subjects.
     static func detectSubjects(
         in sourceImage: UIImage,
+        transform: MediaTransform = .identity,
         cropPreset: MediaCropPreset = .original
     ) async throws -> SubjectDetectionResult {
         try await Task.detached(priority: .userInitiated) {
@@ -286,7 +367,8 @@ enum AIStickerProcessor {
             guard let rawCG = upright.cgImage else {
                 return SubjectDetectionResult(instances: [], maskWidth: 0, maskHeight: 0, labelMap: [])
             }
-            let croppedCG = cropPreset.apply(to: rawCG)
+            let transformedCG = transform.apply(to: rawCG)
+            let croppedCG = cropPreset.apply(to: transformedCG)
             let inputCI = CIImage(cgImage: croppedCG)
             let request = VNGenerateForegroundInstanceMaskRequest()
             let handler = VNImageRequestHandler(ciImage: inputCI, options: [:])
@@ -433,19 +515,22 @@ enum AIStickerProcessor {
             guard let rawCG = uprightImage.cgImage else {
                 throw StickerProcessorError.renderingFailed
             }
-            let croppedCG = style.cropPreset.apply(to: rawCG)
-            let croppedImage = UIImage(cgImage: croppedCG)
+            let transformedCG = style.transform.apply(to: rawCG)
+            let croppedCG = style.cropPreset.apply(to: transformedCG)
+            let filteredCG = style.colorFilter.apply(to: croppedCG, context: ciContext)
+            let preparedImage = UIImage(cgImage: filteredCG)
 
             let processedImage: UIImage
             if style.removeBackground {
-                processedImage = try performOnDeviceCutout(sourceCG: croppedCG, style: style)
+                processedImage = try performOnDeviceCutout(sourceCG: filteredCG, style: style)
             } else {
-                processedImage = renderRoundedCardSticker(sourceImage: croppedImage, style: style)
+                processedImage = renderRoundedCardSticker(sourceImage: preparedImage, style: style)
             }
 
             let finalSticker = composeFinalCanvas(
                 stickerImage: processedImage,
                 caption: style.caption,
+                tiltDegrees: style.tiltDegrees,
                 canvasSize: style.canvasSize
             )
 
@@ -591,6 +676,7 @@ enum AIStickerProcessor {
     private static func composeFinalCanvas(
         stickerImage: UIImage,
         caption: MemeCaptionStyle,
+        tiltDegrees: Double,
         canvasSize: CGFloat
     ) -> UIImage {
         let targetSize = CGSize(width: canvasSize, height: canvasSize)
@@ -599,7 +685,7 @@ enum AIStickerProcessor {
         format.opaque = false
 
         let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
-        return renderer.image { _ in
+        return renderer.image { ctx in
             let margin: CGFloat = 18
             let availableRect = CGRect(
                 x: margin,
@@ -608,8 +694,32 @@ enum AIStickerProcessor {
                 height: canvasSize - margin * 2
             )
 
-            let fitRect = aspectFitRect(for: stickerImage.size, in: availableRect)
-            stickerImage.draw(in: fitRect)
+            let clampedTilt = max(-45.0, min(45.0, tiltDegrees))
+            if abs(clampedTilt) > 0.2,
+               stickerImage.size.width > 0,
+               stickerImage.size.height > 0 {
+                let rad = CGFloat(clampedTilt) * .pi / 180.0
+                let absCos = abs(cos(rad))
+                let absSin = abs(sin(rad))
+                let srcW = stickerImage.size.width
+                let srcH = stickerImage.size.height
+                let rotatedBoundW = srcW * absCos + srcH * absSin
+                let rotatedBoundH = srcW * absSin + srcH * absCos
+                let scale = min(availableRect.width / rotatedBoundW, availableRect.height / rotatedBoundH)
+                let drawW = srcW * scale
+                let drawH = srcH * scale
+
+                ctx.cgContext.saveGState()
+                ctx.cgContext.interpolationQuality = .high
+                ctx.cgContext.translateBy(x: availableRect.midX, y: availableRect.midY)
+                ctx.cgContext.rotate(by: rad)
+                stickerImage.draw(in: CGRect(x: -drawW / 2.0, y: -drawH / 2.0, width: drawW, height: drawH))
+                ctx.cgContext.restoreGState()
+            } else {
+                let fitRect = aspectFitRect(for: stickerImage.size, in: availableRect)
+                stickerImage.draw(in: fitRect)
+            }
+
             MemeCaptionRenderer.drawCaption(caption, in: targetSize)
         }
     }

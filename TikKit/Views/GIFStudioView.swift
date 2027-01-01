@@ -1,5 +1,4 @@
 import AVFoundation
-import AVKit
 import SwiftUI
 
 struct GIFStudioView: View {
@@ -14,6 +13,7 @@ struct GIFStudioView: View {
     @State private var player: AVPlayer?
     @State private var timeObserver: Any?
     @State private var isLoopingRange = false
+    @State private var isPlaying = false
     @State private var playheadTime: Double = 0
     @State private var config = GIFExportConfig()
     @State private var isExporting = false
@@ -30,11 +30,17 @@ struct GIFStudioView: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            // Video Preview Player with live draggable caption overlay
+            // Video Preview Player with live rotate/flip/filter and upright draggable caption overlay
             if let player {
                 ZStack {
-                    VideoPlayer(player: player)
-                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    TransformableVideoPreviewView(
+                        player: player,
+                        transform: config.transform,
+                        colorFilter: config.colorFilter,
+                        isPlaying: isPlaying,
+                        onTogglePlay: togglePlayPause
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
 
                     GeometryReader { geo in
                         DraggableCaptionOverlay(
@@ -69,9 +75,10 @@ struct GIFStudioView: View {
                     endTime: $config.endTime,
                     minDuration: 0.3,
                     maxDuration: config.removeBackground ? 4.0 : 12.0,
-                    playheadTime: isLoopingRange ? playheadTime : nil,
+                    playheadTime: isPlaying ? playheadTime : nil,
                     onSeek: { seconds in
                         isLoopingRange = false
+                        isPlaying = false
                         player?.pause()
                         seekPlayer(to: seconds)
                     }
@@ -108,6 +115,10 @@ struct GIFStudioView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Label("Tuỳ chỉnh ảnh động", systemImage: "slider.horizontal.3")
                     .font(.headline)
+
+                MediaTransformControlsView(transform: $config.transform)
+
+                Divider()
 
                 HStack {
                     Text("Định dạng")
@@ -176,18 +187,9 @@ struct GIFStudioView: View {
                     .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
 
-                HStack {
-                    Text("Tỉ lệ cắt")
-                        .font(.subheadline)
-                    Spacer()
-                    Picker("Crop", selection: $config.cropPreset) {
-                        ForEach(MediaCropPreset.allCases) { preset in
-                            Text(preset.rawValue).tag(preset)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(maxWidth: 220)
-                }
+                MediaCropPresetStripView(selectedPreset: $config.cropPreset)
+
+                MediaFilterStripView(selectedFilter: $config.colorFilter)
 
                 HStack {
                     Text("FPS")
@@ -247,8 +249,16 @@ struct GIFStudioView: View {
                     .frame(maxWidth: 220)
                 }
 
-                Toggle("Hiệu ứng Boomerang (lặp đi-lùi)", isOn: $config.boomerang)
-                    .font(.subheadline)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Hiệu ứng phát")
+                        .font(.subheadline)
+                    Picker("Chế độ phát", selection: $config.playbackMode) {
+                        ForEach(GIFPlaybackMode.allCases) { mode in
+                            Text(mode.rawValue).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
 
                 MemeCaptionControlsView(caption: $config.caption)
             }
@@ -395,11 +405,13 @@ struct GIFStudioView: View {
         .onChange(of: videoURL) { _, _ in
             exportedGIF = nil
             savedToVault = false
+            config.transform.reset()
             setupPlayer()
         }
         .onDisappear {
             cancelExport(showToast: false)
             removeTimeObserver()
+            isPlaying = false
             player?.pause()
         }
         .sheet(isPresented: $showingShareSheet) {
@@ -411,6 +423,7 @@ struct GIFStudioView: View {
         removeTimeObserver()
         player?.pause()
         isLoopingRange = false
+        isPlaying = false
         let newPlayer = AVPlayer(url: videoURL)
         player = newPlayer
         config.startTime = 0
@@ -428,6 +441,9 @@ struct GIFStudioView: View {
             if seconds >= config.endTime || seconds < config.startTime - 0.15 {
                 let target = CMTime(seconds: config.startTime, preferredTimescale: 600)
                 newPlayer.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+                if isPlaying {
+                    newPlayer.rate = Float(config.speed)
+                }
             }
         }
     }
@@ -445,10 +461,22 @@ struct GIFStudioView: View {
         playheadTime = seconds
     }
 
+    private func togglePlayPause() {
+        guard let player else { return }
+        if isPlaying {
+            isLoopingRange = false
+            isPlaying = false
+            player.pause()
+        } else {
+            previewSelectedRange()
+        }
+    }
+
     private func previewSelectedRange() {
         isLoopingRange = true
+        isPlaying = true
         seekPlayer(to: config.startTime)
-        player?.play()
+        player?.rate = Float(config.speed)
     }
 
     private func startExportGIF() {
@@ -470,6 +498,7 @@ struct GIFStudioView: View {
 
     private func generateGIF() async {
         isLoopingRange = false
+        isPlaying = false
         player?.pause()
         isExporting = true
         exportProgress = 0
@@ -500,9 +529,12 @@ struct GIFStudioView: View {
 
     @discardableResult
     private func saveGIFToVault(_ result: GIFExportResult) -> Bool {
-        let title = config.caption.trimmedText.isEmpty
+        let captionTitle = !config.caption.trimmedText.isEmpty
+            ? config.caption.trimmedText
+            : config.caption.trimmedTopText
+        let title = captionTitle.isEmpty
             ? (appState.videoTitle.isEmpty ? "GIF TikKit" : appState.videoTitle)
-            : config.caption.trimmedText
+            : captionTitle
         let subtitle: String
         if result.outputFormat == .apng {
             subtitle = result.hasTransparency ? "APNG Sticker động • \(result.frameCount)f" : "APNG • \(result.frameCount)f"

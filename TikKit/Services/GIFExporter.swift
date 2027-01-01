@@ -45,13 +45,23 @@ enum GIFFileSizeLimit: Int, CaseIterable, Identifiable {
     }
 }
 
+enum GIFPlaybackMode: String, CaseIterable, Identifiable, Sendable {
+    case normal = "Bình thường"
+    case reverse = "Tua ngược"
+    case boomerang = "Boomerang"
+
+    var id: String { rawValue }
+}
+
 struct GIFExportConfig: Equatable {
     var startTime: Double = 0
     var endTime: Double = 3
     var fps: Int = 12
     var maxDimension: CGFloat = 480
     var speed: Double = 1.0
-    var boomerang: Bool = false
+    var playbackMode: GIFPlaybackMode = .normal
+    var transform: MediaTransform = .identity
+    var colorFilter: MediaColorFilter = .none
     var removeBackground: Bool = false
     var cutoutBorderWidth: CGFloat = 6
     var cutoutBorderColor: StickerBorderColor = .white
@@ -59,6 +69,17 @@ struct GIFExportConfig: Equatable {
     var caption: MemeCaptionStyle = MemeCaptionStyle()
     var outputFormat: AnimatedOutputFormat = .gif
     var sizeLimit: GIFFileSizeLimit = .unlimited
+
+    var boomerang: Bool {
+        get { playbackMode == .boomerang }
+        set {
+            if newValue {
+                playbackMode = .boomerang
+            } else if playbackMode == .boomerang {
+                playbackMode = .normal
+            }
+        }
+    }
 }
 
 struct GIFExportResult {
@@ -176,10 +197,14 @@ enum GIFExporter {
             sampleTimes.append(CMTime(seconds: seconds, preferredTimescale: 600))
         }
 
-        let hasCaption = !config.caption.trimmedText.isEmpty
+        if config.playbackMode == .reverse {
+            sampleTimes.reverse()
+        }
+
+        let hasCaption = config.caption.hasAnyText
         let estimatedDelay = max(0.03, (clampedDuration / config.speed) / Double(max(1, frameCount)))
 
-        if config.boomerang {
+        if config.playbackMode == .boomerang {
             // Boomerang requires random reverse access so buffer frames in memory.
             var extractedFrames: [CGImage] = []
             extractedFrames.reserveCapacity(frameCount)
@@ -238,7 +263,7 @@ enum GIFExporter {
                 outputFormat: config.outputFormat
             )
         } else {
-            // Streaming path: write each frame immediately without retaining all CGImages in RAM.
+            // Streaming path (normal & reverse): write each frame immediately without retaining all CGImages in RAM.
             let outputURL = makeOutputURL(for: config.outputFormat)
             guard let destination = makeDestination(
                 url: outputURL,
@@ -297,17 +322,19 @@ enum GIFExporter {
             return nil
         }
 
-        let croppedCG = config.cropPreset.apply(to: rawCG)
+        let transformedCG = config.transform.apply(to: rawCG)
+        let croppedCG = config.cropPreset.apply(to: transformedCG)
+        let filteredCG = config.colorFilter.apply(to: croppedCG)
 
         let processedCG: CGImage?
         if config.removeBackground {
             processedCG = try? AIStickerProcessor.cutoutFrameForGIF(
-                croppedCG,
+                filteredCG,
                 borderWidth: config.cutoutBorderWidth,
                 borderColor: config.cutoutBorderColor
             )
         } else {
-            processedCG = croppedCG
+            processedCG = filteredCG
         }
 
         guard let frameCG = processedCG else { return nil }

@@ -23,8 +23,12 @@ struct MemeCaptionControlsView: View {
                 .accessibilityLabel("Tuỳ chỉnh kiểu chữ meme")
             }
 
-            if showStyleOptions || !caption.trimmedText.isEmpty {
+            if showStyleOptions || caption.hasAnyText {
                 VStack(alignment: .leading, spacing: 8) {
+                    TextField("Chữ phía trên (tuỳ chọn, kiểu Meme Trên/Dưới)...", text: $caption.topText)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption)
+
                     HStack(spacing: 8) {
                         Text("Vị trí")
                             .font(.caption)
@@ -61,6 +65,20 @@ struct MemeCaptionControlsView: View {
                     }
 
                     HStack {
+                        Text("Nền chữ")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Picker("Nền chữ", selection: $caption.backgroundStyle) {
+                            ForEach(MemeCaptionBackground.allCases) { bg in
+                                Text(bg.rawValue).tag(bg)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(maxWidth: 210)
+                    }
+
+                    HStack {
                         Text("Cỡ chữ: \(Int(caption.fontSizeScale * 100))%")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -68,8 +86,12 @@ struct MemeCaptionControlsView: View {
                         Slider(value: $caption.fontSizeScale, in: 0.7...1.5, step: 0.05)
                     }
 
-                    Toggle("Viền tương phản giúp dễ đọc", isOn: $caption.hasOutline)
-                        .font(.caption)
+                    HStack(spacing: 14) {
+                        Toggle("IN HOA", isOn: $caption.uppercase)
+                            .font(.caption)
+                        Toggle("Viền chữ", isOn: $caption.hasOutline)
+                            .font(.caption)
+                    }
                 }
                 .padding(10)
                 .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -97,38 +119,59 @@ struct DraggableCaptionOverlay: View {
     let containerSize: CGSize
 
     var body: some View {
-        let text = caption.trimmedText
-        if !text.isEmpty && containerSize.height > 20 {
+        if caption.hasAnyText && containerSize.height > 20 {
             let fontSize = max(14, min(containerSize.width, containerSize.height) * 0.095) * caption.fontSizeScale
-            let yPos = max(0.08, min(0.92, caption.verticalPosition)) * containerSize.height
 
-            Text(text)
-                .font(.system(size: fontSize, weight: .black))
-                .multilineTextAlignment(.center)
-                .foregroundStyle(Color(uiColor: caption.color.uiColor))
-                .shadow(
-                    color: caption.hasOutline ? Color(uiColor: caption.strokeUIColor) : .clear,
-                    radius: caption.hasOutline ? 1.8 : 0,
-                    x: 1,
-                    y: 1
-                )
-                .shadow(
-                    color: caption.hasOutline ? Color(uiColor: caption.strokeUIColor) : .clear,
-                    radius: caption.hasOutline ? 1.8 : 0,
-                    x: -1,
-                    y: -1
-                )
-                .padding(.horizontal, 12)
-                .padding(.vertical, 4)
-                .background(Color.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .position(x: containerSize.width / 2.0, y: yPos)
-                .gesture(
-                    DragGesture()
-                        .onChanged { value in
-                            let ratio = value.location.y / max(1, containerSize.height)
-                            caption.verticalPosition = max(0.08, min(0.92, ratio))
-                        }
-                )
+            ZStack {
+                if !caption.displayTopText.isEmpty {
+                    let topY = 0.11 * containerSize.height
+                    styledCaptionText(caption.displayTopText, fontSize: fontSize)
+                        .position(x: containerSize.width / 2.0, y: topY)
+                        .allowsHitTesting(false)
+                }
+
+                if !caption.displayText.isEmpty {
+                    let yPos = max(0.08, min(0.92, caption.verticalPosition)) * containerSize.height
+                    styledCaptionText(caption.displayText, fontSize: fontSize)
+                        .position(x: containerSize.width / 2.0, y: yPos)
+                        .gesture(
+                            DragGesture()
+                                .onChanged { value in
+                                    let ratio = value.location.y / max(1, containerSize.height)
+                                    caption.verticalPosition = max(0.08, min(0.92, ratio))
+                                }
+                        )
+                }
+            }
         }
+    }
+
+    private func styledCaptionText(_ text: String, fontSize: CGFloat) -> some View {
+        let pillBackground: Color = {
+            if let uiColor = caption.backgroundStyle.uiColor {
+                return Color(uiColor: uiColor)
+            }
+            return Color.black.opacity(0.18)
+        }()
+
+        return Text(text)
+            .font(.system(size: fontSize, weight: .black))
+            .multilineTextAlignment(.center)
+            .foregroundStyle(Color(uiColor: caption.color.uiColor))
+            .shadow(
+                color: caption.hasOutline ? Color(uiColor: caption.strokeUIColor) : .clear,
+                radius: caption.hasOutline ? 1.8 : 0,
+                x: 1,
+                y: 1
+            )
+            .shadow(
+                color: caption.hasOutline ? Color(uiColor: caption.strokeUIColor) : .clear,
+                radius: caption.hasOutline ? 1.8 : 0,
+                x: -1,
+                y: -1
+            )
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
+            .background(pillBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }

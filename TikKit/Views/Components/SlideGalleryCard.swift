@@ -420,6 +420,7 @@ private struct SlideLightboxSheet: View {
     let imageURLs: [URL]
     @State private var currentIndex: Int
     @State private var zoomScale: CGFloat = 1.0
+    @State private var transform: MediaTransform = .identity
 
     init(imageURLs: [URL], initialIndex: Int) {
         self.imageURLs = imageURLs
@@ -439,7 +440,12 @@ private struct SlideLightboxSheet: View {
                                 image
                                     .resizable()
                                     .scaledToFit()
-                                    .scaleEffect(zoomScale)
+                                    .rotationEffect(.degrees(idx == currentIndex ? Double(transform.rotation.degrees) : 0))
+                                    .scaleEffect(
+                                        x: (idx == currentIndex && transform.flipHorizontal) ? -zoomScale : zoomScale,
+                                        y: (idx == currentIndex && transform.flipVertical) ? -zoomScale : zoomScale
+                                    )
+                                    .animation(.easeInOut(duration: 0.18), value: transform)
                                     .gesture(
                                         MagnifyGesture()
                                             .onChanged { value in
@@ -466,34 +472,89 @@ private struct SlideLightboxSheet: View {
                 .tabViewStyle(.page(indexDisplayMode: .automatic))
                 .onChange(of: currentIndex) { _, _ in
                     zoomScale = 1.0
+                    transform.reset()
                 }
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Text("\(currentIndex + 1) / \(imageURLs.count)")
-                        .font(.subheadline.bold())
-                        .foregroundStyle(.white)
+                    HStack(spacing: 6) {
+                        Text("\(currentIndex + 1) / \(imageURLs.count)")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.white)
+                        if let badge = transform.summaryLabel {
+                            Text(badge)
+                                .font(.caption2.bold())
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.accentColor.opacity(0.8), in: Capsule())
+                        }
+                    }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            transform.rotateRight()
+                        }
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    } label: {
+                        Image(systemName: "rotate.right")
+                            .foregroundStyle(.white)
+                    }
+                    .accessibilityLabel("Xoay phải 90 độ")
+
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            transform.toggleFlipHorizontal()
+                        }
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    } label: {
+                        Image(systemName: "arrow.left.and.right.righttriangle.left.righttriangle.right")
+                            .foregroundStyle(transform.flipHorizontal ? Color.accentColor : .white)
+                    }
+                    .accessibilityLabel("Lật ngang ảnh")
+
                     Button("Đóng") { dismiss() }
                         .foregroundStyle(.white)
                 }
                 ToolbarItemGroup(placement: .bottomBar) {
                     Button {
                         let url = imageURLs[currentIndex]
-                        Task { await appState.saveSingleSlideToPhotos(url: url, index: currentIndex) }
+                        let currentTransform = transform
+                        let idx = currentIndex
+                        Task {
+                            if currentTransform.isIdentity {
+                                await appState.saveSingleSlideToPhotos(url: url, index: idx)
+                            } else {
+                                do {
+                                    let data = try await TikTokVideoResolver.downloadImageData(from: url)
+                                    guard let img = UIImage(data: data),
+                                          let pngData = currentTransform.apply(to: img).pngData() else {
+                                        appState.errorMessage = "Không thể xử lý ảnh slide đã xoay."
+                                        return
+                                    }
+                                    try await MediaExportHelper.saveImageDataToPhotos(pngData, fileExtension: "png")
+                                    appState.showToast("Đã lưu ảnh #\(idx + 1) (đã xoay/lật) vào Ảnh!")
+                                } catch {
+                                    appState.errorMessage = error.localizedDescription
+                                }
+                            }
+                        }
                     } label: {
                         Label("Lưu ảnh", systemImage: "arrow.down.circle")
                     }
                     Spacer()
                     Button {
                         let url = imageURLs[currentIndex]
+                        let currentTransform = transform
+                        let idx = currentIndex
                         Task {
                             if let data = try? await TikTokVideoResolver.downloadImageData(from: url),
                                let img = UIImage(data: data) {
-                                MediaExportHelper.copyImageToPasteboard(img)
+                                let finalImg = currentTransform.isIdentity ? img : currentTransform.apply(to: img)
+                                MediaExportHelper.copyImageToPasteboard(finalImg)
                                 appState.markPasteboardHandled()
-                                appState.showToast("Đã copy ảnh #\(currentIndex + 1)!")
+                                appState.showToast("Đã copy ảnh #\(idx + 1)!")
                             }
                         }
                     } label: {
@@ -502,8 +563,19 @@ private struct SlideLightboxSheet: View {
                     Spacer()
                     Button {
                         let url = imageURLs[currentIndex]
+                        let currentTransform = transform
+                        let idx = currentIndex
                         dismiss()
-                        Task { await appState.sendSlideToStickerStudio(url: url, index: currentIndex) }
+                        Task {
+                            if currentTransform.isIdentity {
+                                await appState.sendSlideToStickerStudio(url: url, index: idx)
+                            } else if let data = try? await TikTokVideoResolver.downloadImageData(from: url),
+                                      let img = UIImage(data: data) {
+                                let finalImg = currentTransform.apply(to: img)
+                                appState.setDirectStickerImage(finalImg, label: "Ảnh Slide #\(idx + 1)")
+                                appState.showToast("Đã nạp ảnh đã xoay vào Sticker AI!")
+                            }
+                        }
                     } label: {
                         Label("Sticker AI", systemImage: "wand.and.stars")
                     }

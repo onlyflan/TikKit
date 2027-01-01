@@ -98,9 +98,7 @@ struct VaultTabView: View {
                                                 item: item,
                                                 fileURL: vaultStore.fileURL(for: item),
                                                 onTapPreview: {
-                                                    if item.kind == .gif {
-                                                        previewingGIFItem = item
-                                                    }
+                                                    previewingGIFItem = item
                                                 },
                                                 onToggleFavorite: {
                                                     vaultStore.toggleFavorite(item)
@@ -266,19 +264,48 @@ struct VaultTabView: View {
                 )
             }
             .sheet(item: $previewingGIFItem) { item in
-                VaultGIFPreviewSheet(
+                VaultMediaPreviewSheet(
                     item: item,
                     fileURL: vaultStore.fileURL(for: item),
-                    onCopy: { copyItem(item) },
-                    onShare: {
+                    onCopy: { transformedImage in
+                        if let transformedImage {
+                            if item.kind == .sticker, let pngData = transformedImage.pngData() {
+                                MediaExportHelper.copyStickerPNGToPasteboard(pngData)
+                                appState.showToast("Đã copy Sticker đã xoay/lật!")
+                            } else {
+                                MediaExportHelper.copyImageToPasteboard(transformedImage)
+                                appState.showToast("Đã copy Ảnh đã xoay/lật!")
+                            }
+                        } else {
+                            copyItem(item)
+                        }
+                    },
+                    onShare: { transformedFileURL in
+                        let targetURL = transformedFileURL ?? vaultStore.fileURL(for: item)
                         previewingGIFItem = nil
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                            shareItems = [vaultStore.fileURL(for: item)]
+                            shareItems = [targetURL]
                             showingShareSheet = true
                         }
                     },
-                    onSavePhotos: {
-                        Task { await saveToPhotos(item) }
+                    onSavePhotos: { transformedImage in
+                        if let transformedImage, let pngData = transformedImage.pngData() {
+                            Task {
+                                do {
+                                    try await MediaExportHelper.saveImageDataToPhotos(pngData, fileExtension: "png")
+                                    appState.showToast("Đã lưu ảnh đã xoay/lật vào Thư viện ảnh!")
+                                } catch {
+                                    appState.errorMessage = error.localizedDescription
+                                }
+                            }
+                        } else {
+                            Task { await saveToPhotos(item) }
+                        }
+                    },
+                    onSendToSticker: { image in
+                        previewingGIFItem = nil
+                        appState.setDirectStickerImage(image, label: item.title)
+                        appState.showToast("Đã nạp ảnh vào Sticker AI!")
                     }
                 )
             }
@@ -507,10 +534,11 @@ private struct VaultVisualCard: View {
                 .controlSize(.mini)
 
                 Menu {
-                    if item.kind == .gif {
-                        Button(action: onTapPreview) {
-                            Label("Xem động", systemImage: "play.rectangle.fill")
-                        }
+                    Button(action: onTapPreview) {
+                        Label(
+                            item.kind == .gif ? "Xem động" : "Xem lớn & Xoay nhanh",
+                            systemImage: item.kind == .gif ? "play.rectangle.fill" : "crop.rotate"
+                        )
                     }
                     if item.kind == .frame {
                         Button(action: onSendToSticker) {
@@ -751,68 +779,137 @@ private struct VaultTagEditorSheet: View {
     }
 }
 
-private struct VaultGIFPreviewSheet: View {
+private struct VaultMediaPreviewSheet: View {
     let item: VaultItem
     let fileURL: URL
-    let onCopy: () -> Void
-    let onShare: () -> Void
-    let onSavePhotos: () -> Void
+    let onCopy: (UIImage?) -> Void
+    let onShare: (URL?) -> Void
+    let onSavePhotos: (UIImage?) -> Void
+    let onSendToSticker: (UIImage) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @State private var transform: MediaTransform = .identity
+    @State private var loadedImage: UIImage?
+
+    private var supportsQuickTransform: Bool {
+        item.kind == .sticker || item.kind == .frame
+    }
+
+    private var transformedImageIfModified: UIImage? {
+        guard supportsQuickTransform, !transform.isIdentity, let loadedImage else { return nil }
+        return transform.apply(to: loadedImage)
+    }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 16) {
-                if let gifData = try? Data(contentsOf: fileURL) {
-                    ZStack {
-                        CheckerboardBackground(squareSize: 12)
-                        AnimatedGIFView(gifData: gifData)
+            ScrollView {
+                VStack(spacing: 16) {
+                    if item.kind == .gif {
+                        if let gifData = try? Data(contentsOf: fileURL) {
+                            ZStack {
+                                CheckerboardBackground(squareSize: 12)
+                                AnimatedGIFView(gifData: gifData)
+                                    .padding(12)
+                            }
+                            .frame(height: 300)
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        } else {
+                            ContentUnavailableView("Không thể đọc ảnh động", systemImage: "exclamationmark.triangle")
+                        }
+                    } else if let loadedImage {
+                        let shown = transform.isIdentity ? loadedImage : transform.apply(to: loadedImage)
+                        ZStack {
+                            if item.kind == .sticker {
+                                CheckerboardBackground(squareSize: 12)
+                            } else {
+                                Color.black.opacity(0.25)
+                            }
+                            Image(uiImage: shown)
+                                .resizable()
+                                .scaledToFit()
+                                .padding(item.kind == .sticker ? 12 : 4)
+                                .animation(.easeInOut(duration: 0.18), value: transform)
+                        }
+                        .frame(height: 300)
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    } else {
+                        ProgressView("Đang tải ảnh...")
+                            .frame(height: 220)
+                    }
+
+                    Text("\(item.subtitle) • \(MediaExportHelper.formatByteCount(item.fileSizeBytes))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    if supportsQuickTransform, loadedImage != nil {
+                        MediaTransformControlsView(transform: $transform, title: "Xoay / Lật nhanh")
                             .padding(12)
+                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
-                    .frame(maxHeight: 340)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                } else {
-                    ContentUnavailableView("Không thể đọc ảnh động", systemImage: "exclamationmark.triangle")
-                }
 
-                Text("\(item.subtitle) • \(MediaExportHelper.formatByteCount(item.fileSizeBytes))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                Button {
-                    onCopy()
-                } label: {
-                    Label("Copy (Dán vào chat)", systemImage: "doc.on.clipboard.fill")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                }
-                .buttonStyle(.borderedProminent)
-
-                HStack(spacing: 10) {
-                    Button(action: onShare) {
-                        Label("Chia sẻ", systemImage: "square.and.arrow.up")
+                    Button {
+                        onCopy(transformedImageIfModified)
+                    } label: {
+                        Label("Copy (Dán vào chat)", systemImage: "doc.on.clipboard.fill")
+                            .font(.headline)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
+                            .padding(.vertical, 12)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.borderedProminent)
 
-                    Button(action: onSavePhotos) {
-                        Label("Lưu vào Ảnh", systemImage: "photo.badge.arrow.down")
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
+                    HStack(spacing: 10) {
+                        Button {
+                            if let transformed = transformedImageIfModified,
+                               let pngData = transformed.pngData() {
+                                let tempURL = FileManager.default.temporaryDirectory
+                                    .appendingPathComponent("tikkit_vault_rot_\(UUID().uuidString).png")
+                                try? pngData.write(to: tempURL, options: .atomic)
+                                onShare(tempURL)
+                            } else {
+                                onShare(nil)
+                            }
+                        } label: {
+                            Label("Chia sẻ", systemImage: "square.and.arrow.up")
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                        }
+                        .buttonStyle(.bordered)
+
+                        Button {
+                            onSavePhotos(transformedImageIfModified)
+                        } label: {
+                            Label("Lưu vào Ảnh", systemImage: "photo.badge.arrow.down")
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                        }
+                        .buttonStyle(.bordered)
                     }
-                    .buttonStyle(.bordered)
+
+                    if supportsQuickTransform, let loadedImage {
+                        Button {
+                            let target = transform.isIdentity ? loadedImage : transform.apply(to: loadedImage)
+                            onSendToSticker(target)
+                        } label: {
+                            Label("Mở lại trong Sticker AI", systemImage: "wand.and.stars")
+                                .font(.caption.bold())
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 7)
+                        }
+                        .buttonStyle(.bordered)
+                    }
                 }
-
-                Spacer()
+                .padding(16)
             }
-            .padding(16)
             .navigationTitle(item.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Đóng") { dismiss() }
+                }
+            }
+            .onAppear {
+                if supportsQuickTransform && loadedImage == nil {
+                    loadedImage = UIImage(contentsOfFile: fileURL.path)
                 }
             }
         }

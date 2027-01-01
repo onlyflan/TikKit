@@ -11,6 +11,7 @@ struct HomeImportTabView: View {
     @State private var showingAudioTrimmer = false
     @State private var trimmerSourceURL: URL?
     @State private var showingTranscriptSheet = false
+    @State private var showingVideoEditor = false
 
     var body: some View {
         @Bindable var appState = appState
@@ -93,6 +94,29 @@ struct HomeImportTabView: View {
                         preferOnDevice: appState.preferOnDeviceSpeech,
                         onToast: { appState.showToast($0) },
                         onCopyText: { appState.copyTextToPasteboard($0, toast: "Đã copy lời thoại!") }
+                    )
+                }
+            }
+            .sheet(isPresented: $showingVideoEditor) {
+                if let url = appState.videoURL {
+                    VideoEditorSheet(
+                        videoURL: url,
+                        duration: appState.videoDuration,
+                        title: appState.videoTitle,
+                        onApplyToStudio: { editedURL in
+                            Task {
+                                await appState.loadLocalVideo(
+                                    url: editedURL,
+                                    title: appState.videoTitle.isEmpty ? "Video đã chỉnh sửa" : "\(appState.videoTitle) (Đã sửa)",
+                                    author: appState.videoAuthor.isEmpty ? "TikKit" : appState.videoAuthor,
+                                    musicURL: appState.musicDownloadURL,
+                                    musicTitle: appState.musicTitle,
+                                    musicAuthor: appState.musicAuthor
+                                )
+                                appState.showToast("Đã nạp video đã chỉnh sửa vào Studio!")
+                            }
+                        },
+                        onToast: { appState.showToast($0) }
                     )
                 }
             }
@@ -409,6 +433,16 @@ struct HomeImportTabView: View {
                 .buttonStyle(.bordered)
             }
 
+            Button {
+                showingVideoEditor = true
+            } label: {
+                Label("Xoay / Lật / Cắt & Lọc màu Video MP4", systemImage: "crop.rotate")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+            }
+            .buttonStyle(.bordered)
+
             Divider()
 
             HStack(spacing: 10) {
@@ -439,15 +473,15 @@ struct HomeImportTabView: View {
 
     private var quickGuideCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("Tính năng mới trên TikKit v1.3", systemImage: "bolt.fill")
+            Label("Tính năng nổi bật trên TikKit", systemImage: "bolt.fill")
                 .font(.headline)
                 .foregroundStyle(.tint)
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("1. **Đa nền tảng & Cobalt v10:** Lọc link sạch cho TikTok, IG, YouTube, X, Threads, Facebook; hỗ trợ API Key (Keychain) & tự fallback TikWM.")
-                Text("2. **Studio Pro (Filmstrip & Waveform):** Kéo dải ảnh chọn frame GIF/Sticker, sóng âm có Fade-in/out, chạm chọn từng chủ thể AI & kéo thả chữ meme.")
-                Text("3. **Slideshow MP4/GIF & APNG:** Xem phóng to Slide ảnh, ghép thành video kèm nhạc nền và xuất Sticker động APNG siêu nét.")
-                Text("4. **Kho Meme Pro & Phím tắt:** Yêu thích, gắn thẻ, sao lưu `.zip` cho SideStore, Share Ảnh trực tiếp & chạy bằng Action Button (Shortcuts).")
+                Text("2. **Xoay / Lật & Chỉnh Video MP4:** Xoay 90°/180°/270°, lật ngang/dọc, cắt đoạn, đổi tốc độ, tắt tiếng & bộ lọc màu (Sống động, Trắng đen, Retro, Meme Cháy).")
+                Text("3. **Studio GIF / Sticker AI Pro:** Filmstrip timeline, **Tua ngược & Boomerang**, nghiêng góc Sticker (`-30°..+30°`), chọn từng chủ thể Vision AI & chữ meme Trên/Dưới.")
+                Text("4. **Kho Meme Pro & Phím tắt:** Xem trước & xoay nhanh trong Kho/Lightbox, yêu thích, gắn thẻ, sao lưu `.zip` cho SideStore & Apple Shortcuts.")
             }
             .font(.footnote)
             .foregroundStyle(.secondary)

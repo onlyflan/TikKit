@@ -12,6 +12,8 @@ struct StickerStudioView: View {
 
     @State private var selectedTime: Double = 0
     @State private var rawFrameImage: UIImage?
+    @State private var previewImageCache: UIImage?
+    @State private var previewTask: Task<Void, Never>?
     @State private var isLoadingFrame = false
     @State private var isCapturingHD = false
     @State private var frameExtractTask: Task<Void, Never>?
@@ -35,11 +37,8 @@ struct StickerStudioView: View {
         directImage ?? rawFrameImage
     }
 
-    private var croppedPreviewImage: UIImage? {
-        guard let source = activeSourceImage else { return nil }
-        let upright = AIStickerProcessor.normalizeOrientation(source)
-        guard style.cropPreset != .original, let cg = upright.cgImage else { return upright }
-        return UIImage(cgImage: style.cropPreset.apply(to: cg))
+    private var displayedPreviewImage: UIImage? {
+        previewImageCache ?? activeSourceImage
     }
 
     var body: some View {
@@ -64,14 +63,17 @@ struct StickerStudioView: View {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .fill(Color.black.opacity(0.28))
 
-                    if let previewImage = croppedPreviewImage {
+                    if let previewImage = displayedPreviewImage {
                         GeometryReader { geo in
                             let imageRect = fitRect(for: previewImage.size, in: geo.size)
+                            let tiltScale: CGFloat = abs(style.tiltDegrees) > 0.2 ? 0.88 : 1.0
                             ZStack {
                                 Image(uiImage: previewImage)
                                     .resizable()
                                     .scaledToFit()
                                     .frame(width: imageRect.width, height: imageRect.height)
+                                    .scaleEffect(tiltScale)
+                                    .rotationEffect(.degrees(style.tiltDegrees))
                                     .position(x: imageRect.midX, y: imageRect.midY)
                                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                                     .contentShape(Rectangle())
@@ -81,6 +83,7 @@ struct StickerStudioView: View {
 
                                 // Draw faint subject bounding boxes when > 1 foreground instance is detected
                                 if style.removeBackground,
+                                   abs(style.tiltDegrees) <= 0.2,
                                    let detectionResult,
                                    detectionResult.instances.count > 1 {
                                     ForEach(detectionResult.instances) { instance in
@@ -204,6 +207,32 @@ struct StickerStudioView: View {
                 Label("Tuỳ chỉnh Sticker AI", systemImage: "wand.and.stars")
                     .font(.headline)
 
+                MediaTransformControlsView(transform: $style.transform)
+                    .onChange(of: style.transform) { _, _ in
+                        style.selectedInstanceIDs.removeAll()
+                        rebuildPreviewImage()
+                        scheduleSubjectDetection()
+                    }
+
+                HStack(spacing: 8) {
+                    Text("Nghiêng: \(Int(style.tiltDegrees.rounded()))°")
+                        .font(.subheadline)
+                        .frame(width: 96, alignment: .leading)
+                    Slider(value: $style.tiltDegrees, in: -30...30, step: 1)
+                    if abs(style.tiltDegrees) > 0.2 {
+                        Button("0°") {
+                            withAnimation(.easeOut(duration: 0.15)) {
+                                style.tiltDegrees = 0
+                            }
+                        }
+                        .font(.caption2.bold())
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                }
+
+                Divider()
+
                 Toggle("Tách nền AI tự động (On-Device Vision)", isOn: $style.removeBackground)
                     .font(.subheadline)
                     .onChange(of: style.removeBackground) { _, enabled in
@@ -212,22 +241,17 @@ struct StickerStudioView: View {
                         }
                     }
 
-                HStack {
-                    Text("Tỉ lệ cắt")
-                        .font(.subheadline)
-                    Spacer()
-                    Picker("Crop", selection: $style.cropPreset) {
-                        ForEach(MediaCropPreset.allCases) { preset in
-                            Text(preset.rawValue).tag(preset)
-                        }
+                MediaCropPresetStripView(selectedPreset: $style.cropPreset)
+                    .onChange(of: style.cropPreset) { _, _ in
+                        style.selectedInstanceIDs.removeAll()
+                        rebuildPreviewImage()
+                        scheduleSubjectDetection()
                     }
-                    .pickerStyle(.segmented)
-                    .frame(maxWidth: 220)
-                }
-                .onChange(of: style.cropPreset) { _, _ in
-                    style.selectedInstanceIDs.removeAll()
-                    scheduleSubjectDetection()
-                }
+
+                MediaFilterStripView(selectedFilter: $style.colorFilter)
+                    .onChange(of: style.colorFilter) { _, _ in
+                        rebuildPreviewImage()
+                    }
 
                 HStack {
                     Text("Độ dày viền: \(Int(style.borderWidth))px")
@@ -391,6 +415,7 @@ struct StickerStudioView: View {
                 selectedTime = min(safeDuration * 0.2, 1.0)
                 scheduleFrameExtraction(at: selectedTime)
             } else if directImage != nil {
+                rebuildPreviewImage()
                 scheduleSubjectDetection()
             }
         }
@@ -398,7 +423,10 @@ struct StickerStudioView: View {
             stickerResult = nil
             savedToVault = false
             detectionResult = nil
+            previewImageCache = nil
             style.selectedInstanceIDs.removeAll()
+            style.transform.reset()
+            style.tiltDegrees = 0
             if directImage == nil, newURL != nil {
                 selectedTime = min(safeDuration * 0.2, 1.0)
                 scheduleFrameExtraction(at: selectedTime)
@@ -407,12 +435,17 @@ struct StickerStudioView: View {
         .onChange(of: directImage) { _, _ in
             stickerResult = nil
             savedToVault = false
+            previewImageCache = nil
             style.selectedInstanceIDs.removeAll()
+            style.transform.reset()
+            style.tiltDegrees = 0
+            rebuildPreviewImage()
             scheduleSubjectDetection()
         }
         .onDisappear {
             frameExtractTask?.cancel()
             detectionTask?.cancel()
+            previewTask?.cancel()
         }
         .sheet(isPresented: $showingShareSheet) {
             ShareSheetPresenter(items: shareItems)
@@ -444,6 +477,7 @@ struct StickerStudioView: View {
 
     private func handleSubjectTap(at location: CGPoint, imageRect: CGRect) {
         guard style.removeBackground,
+              abs(style.tiltDegrees) <= 0.2,
               let detectionResult,
               detectionResult.instances.count > 1,
               imageRect.width > 1,
@@ -475,6 +509,31 @@ struct StickerStudioView: View {
         scheduleFrameExtraction(at: next)
     }
 
+    private func rebuildPreviewImage() {
+        previewTask?.cancel()
+        guard let source = activeSourceImage else {
+            previewImageCache = nil
+            return
+        }
+        let transform = style.transform
+        let crop = style.cropPreset
+        let filter = style.colorFilter
+
+        previewTask = Task {
+            let rendered = await Task.detached(priority: .userInitiated) { () -> UIImage in
+                let upright = AIStickerProcessor.normalizeOrientation(source)
+                guard let rawCG = upright.cgImage else { return upright }
+                let transformedCG = transform.apply(to: rawCG)
+                let croppedCG = crop.apply(to: transformedCG)
+                let filteredCG = filter.apply(to: croppedCG)
+                return UIImage(cgImage: filteredCG)
+            }.value
+
+            guard !Task.isCancelled else { return }
+            previewImageCache = rendered
+        }
+    }
+
     private func scheduleFrameExtraction(at seconds: Double) {
         guard let videoURL else { return }
         frameExtractTask?.cancel()
@@ -489,6 +548,7 @@ struct StickerStudioView: View {
                 guard !Task.isCancelled else { return }
                 rawFrameImage = frame
                 style.selectedInstanceIDs.removeAll()
+                rebuildPreviewImage()
                 scheduleSubjectDetection()
             } catch {
                 if !Task.isCancelled {
@@ -504,6 +564,7 @@ struct StickerStudioView: View {
             return
         }
         detectionTask?.cancel()
+        let currentTransform = style.transform
         let currentCrop = style.cropPreset
         detectionTask = Task {
             try? await Task.sleep(nanoseconds: 140_000_000)
@@ -511,8 +572,11 @@ struct StickerStudioView: View {
             isDetectingSubjects = true
             defer { isDetectingSubjects = false }
 
-            if let result = try? await AIStickerProcessor.detectSubjects(in: image, cropPreset: currentCrop),
-               !Task.isCancelled {
+            if let result = try? await AIStickerProcessor.detectSubjects(
+                in: image,
+                transform: currentTransform,
+                cropPreset: currentCrop
+            ), !Task.isCancelled {
                 detectionResult = result
             }
         }
@@ -524,7 +588,12 @@ struct StickerStudioView: View {
         defer { isCapturingHD = false }
 
         do {
-            let captured = try await AIStickerProcessor.extractHDFrame(from: videoURL, at: selectedTime)
+            let captured = try await AIStickerProcessor.extractHDFrame(
+                from: videoURL,
+                at: selectedTime,
+                transform: style.transform,
+                colorFilter: style.colorFilter
+            )
             try await MediaExportHelper.saveFileToPhotos(captured.fileURL, isVideo: false)
             if appState.autoSaveToVault {
                 vaultStore.saveFile(
@@ -563,11 +632,14 @@ struct StickerStudioView: View {
 
     @discardableResult
     private func saveStickerToVault(_ result: GeneratedStickerResult) -> Bool {
-        let title = style.caption.trimmedText.isEmpty
+        let captionTitle = !style.caption.trimmedText.isEmpty
+            ? style.caption.trimmedText
+            : style.caption.trimmedTopText
+        let title = captionTitle.isEmpty
             ? (directImage != nil
                ? (appState.stickerSourceLabel.isEmpty ? "Sticker Ảnh" : appState.stickerSourceLabel)
                : (appState.videoTitle.isEmpty ? "Sticker AI" : appState.videoTitle))
-            : style.caption.trimmedText
+            : captionTitle
         let subtitle = style.removeBackground ? "512×512 AI Cutout" : "512×512 Bo góc"
         let item = vaultStore.saveFile(
             from: result.fileURL,
