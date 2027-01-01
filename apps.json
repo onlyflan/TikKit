@@ -12,7 +12,7 @@
       "bundleIdentifier": "com.personal.tikkit.app",
       "developerName": "onlyflan",
       "subtitle": "Link sạch TikTok, Tạo GIF & Sticker AI",
-      "localizedDescription": "Tool cá nhân cho TikTok & mạng xã hội trên iOS (v1.3.0):\n• Lọc link sạch đa nền tảng (TikTok/Douyin, Instagram, YouTube, X, Threads, Facebook) + hỗ trợ Cobalt v10+ (API Key lưu Keychain) tự fallback về TikWM.\n• Smart Clipboard, Share Extension nhận cả Link/Video/Ảnh & Phím tắt Apple Shortcuts (Action Button / Back Tap).\n• Studio Pro: Filmstrip timeline kéo chọn frame chính xác, Audio Waveform + Fade-in/out làm nhạc chuông, tách nền AI chọn riêng từng chủ thể (Vision), Crop tỉ lệ & chữ meme kéo thả.\n• Xuất GIF / APNG siêu nét (streaming tiết kiệm RAM, tự nén giới hạn MB, có nút Huỷ), hỗ trợ Slide ảnh (/photo/) kèm Lightbox & ghép Slideshow MP4/GIF có nhạc nền.\n• Kho Meme Pro: Yêu thích, đổi tên, gắn thẻ (Tags), tải thumbnail mượt & Sao lưu/Khôi phục toàn bộ ra file .zip (giữ nguyên dữ liệu khi cài lại qua SideStore).\n• Giữ đúng 2 App IDs gọn gàng cho tài khoản Apple miễn phí.",
+      "localizedDescription": "Tool cá nhân cho TikTok & mạng xã hội trên iOS (v1.4.0):\n• Lọc link sạch đa nền tảng (TikTok/Douyin, Instagram, YouTube, X, Threads, Facebook) + hỗ trợ Cobalt v10+ (API Key lưu Keychain) tự fallback về TikWM.\n• Smart Clipboard, Share Extension nhận cả Link/Video/Ảnh & Phím tắt Apple Shortcuts (Action Button / Back Tap).\n• Xoay 90°/180°/270°, Lật ngang/dọc & Chỉnh sửa Video MP4: cắt đoạn, đổi tốc độ, tắt tiếng (Mute) và 6 bộ lọc màu CoreImage (Sống động, Trắng đen, Ấm áp, Retro, Meme Cháy).\n• Studio Pro: Filmstrip timeline, Audio Waveform + Fade-in/out làm nhạc chuông, tách nền AI chọn riêng từng chủ thể (Vision), nghiêng góc Sticker (-30°..+30°), Crop đa tỉ lệ (1:1, 4:3, 3:4, 16:9, 9:16) & chữ meme Trên/Dưới kéo thả.\n• Xuất GIF / APNG siêu nét (hỗ trợ Tua ngược & Boomerang, streaming tiết kiệm RAM, tự nén giới hạn MB, có nút Huỷ), hỗ trợ Slide ảnh (/photo/) kèm Lightbox xoay/lật & ghép Slideshow MP4/GIF có nhạc nền.\n• Kho Meme Pro: Xem lớn & xoay nhanh, yêu thích, đổi tên, gắn thẻ (Tags), tải thumbnail mượt & Sao lưu/Khôi phục toàn bộ ra file .zip (giữ nguyên dữ liệu khi cài lại qua SideStore).\n• Giữ đúng 2 App IDs gọn gàng cho tài khoản Apple miễn phí.",
       "iconURL": "https://raw.githubusercontent.com/onlyflan/TikKit/main/TikKit/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
       "tintColor": "#FE2C55",
       "category": "utilities",
@@ -26,6 +26,15 @@
         }
       },
       "versions": [
+        {
+          "version": "1.4.0",
+          "buildVersion": "12",
+          "date": "2027-01-01T15:02:18Z",
+          "localizedDescription": "Build #12: feat(v1.4.0): add rotate/flip across studios, quick MP4 video editor, color filters, reverse GIF, sticker tilt and enhanced meme captions",
+          "downloadURL": "https://github.com/onlyflan/TikKit/releases/download/v1.4.0-b12/TikKit-1.4.0-b12.ipa",
+          "size": 1533872,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "1.3.0",
           "buildVersion": "11",
